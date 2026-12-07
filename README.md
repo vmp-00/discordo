@@ -13,9 +13,25 @@
 [![Demo](https://img.shields.io/badge/demo-live-6366F1)](https://vmp-00.github.io/discordo/)
 [![Lisensi: MIT](https://img.shields.io/badge/lisensi-MIT-22C55E)](LICENSE)
 
-**[Demo](https://vmp-00.github.io/discordo/)** tanpa install · **[Rilis](https://github.com/vmp-00/discordo/releases)** Windows `.exe`/`.msi`, Android `.apk`, server Linux/Windows
+**Kecil dan tanpa runtime tambahan** · portable 4,5 MB · RAM idle puluhan MB · tidak ada Electron, tidak ada Node, tidak ada Chromium.
 
 ![Discordo di Windows](docs/screenshot-desktop.png)
+
+## Download
+
+Semua biner ada di [rilis terbaru](https://github.com/vmp-00/discordo/releases/latest). Unduh, jalankan, selesai: tidak perlu memasang Rust, Node, atau apa pun.
+
+| Berkas | Ukuran | Untuk |
+|---|---|---|
+| [`Discordo_0.1.0_x64-setup.exe`](https://github.com/vmp-00/discordo/releases/latest) | 251 MB | Windows 10/11, installer |
+| [`discordo-desktop-windows-x64.exe`](https://github.com/vmp-00/discordo/releases/latest) | 4,5 MB | Windows 10/11, portable tanpa install |
+| [`app-debug.apk`](https://github.com/vmp-00/discordo/releases/latest) | 9,0 MB | Android 8+ (izinkan sumber tak dikenal) |
+| [`discordo-server-linux-x64`](https://github.com/vmp-00/discordo/releases/latest) | 9,4 MB | server mandiri, Linux |
+| [`discordo-server-windows-x64.exe`](https://github.com/vmp-00/discordo/releases/latest) | 5,4 MB | server mandiri, Windows |
+
+Tanpa unduh sama sekali: **[demo WASM](https://vmp-00.github.io/discordo/)** jalan di browser.
+
+Linux dan macOS belum punya biner rilis: build sendiri, lihat [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Fitur
 
@@ -47,21 +63,9 @@ npm install && npm run css                               # sekali per perubahan 
 cd crates/discordo-desktop && dx serve --platform web    # atau: --platform desktop
 ```
 
-Prasyarat: Rust stable, `cargo install dioxus-cli --version "^0.6" --locked`, Node 18+.
+Prasyarat build: Rust stable, `cargo install dioxus-cli --version "^0.6" --locked`, Node 18+.
 
 Tanpa backend? Pilih **Guest Demo** di modal koneksi.
-
-## Instalasi
-
-| Platform | Cara pasang | Butuh |
-|---|---|---|
-| Web | [demo](https://vmp-00.github.io/discordo/) | browser modern |
-| Windows 10/11 | `setup.exe` atau portable `.exe` di [rilis](https://github.com/vmp-00/discordo/releases/latest) | WebView2 (bawaan Win 11) |
-| Android 8+ | `app-debug.apk` di [rilis](https://github.com/vmp-00/discordo/releases/latest) | izin sumber tak dikenal |
-| Linux / macOS | build sendiri | webkit2gtk-4.1 · Xcode CLT |
-| Server | `discordo-server-linux-x64` / `-windows-x64.exe` | Rust stable |
-
-Build Android: butuh JDK 17 + SDK + NDK 26, lalu `dx bundle --platform android --release` (hasil `.aab` dan `.apk` di `target/dx/discordo/release/android`).
 
 ## Server
 
