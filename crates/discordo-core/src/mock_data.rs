@@ -240,7 +240,7 @@ pub fn bot_replies() -> Vec<&'static str> {
     vec![
         "Noted! Di Guest Demo Mode pesan ini disimpan di memori Rust, bukan di server.",
         "Menarik 👀 coba `dx serve --platform desktop` lalu cek RAM-nya di Task Manager.",
-        "Kalau mau backend sungguhan, isi `SUPABASE_URL` di `.env` lalu jalankan `supabase/schema.sql`.",
+        "Kalau mau backend sungguhan, jalankan `cargo run -p discordo-server` lalu isi alamatnya di Connection.",
         "Btw kamu bisa tekan **Ctrl+K** untuk command palette.",
         "Setuju. Mau saya bantu buka thread untuk pesan ini?",
     ]

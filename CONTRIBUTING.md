@@ -15,9 +15,21 @@ Thanks for wanting to help. This guide is short: setup, tests, and PR rules.
 ```bash
 git clone https://github.com/vmp-00/discordo.git
 cd discordo
-npm install && npm run css
+(cd crates/discordo-desktop && npm install && npm run css)
 cargo build -p discordo-core
 ```
+
+Tailwind lives in `crates/discordo-desktop` (`tailwind.css`, `package.json`) and compiles
+`crates/discordo-desktop/assets/styles.css`. Re-run `npm run css` after adding class names;
+`npm run css:watch` keeps it live.
+
+Android needs JDK 17 plus SDK and NDK 26, then:
+
+```bash
+cd crates/discordo-desktop && dx bundle --platform android --release
+```
+
+`--release` writes an AAB to `target/dx/discordo/release/android`, not to `bundle/android`.
 
 ## 2. Running
 
@@ -28,6 +40,21 @@ cd crates/discordo-desktop && dx serve --platform web    # http://127.0.0.1:8080
 ```
 
 Guest Demo Mode runs without a backend: open the app and pick "Coba Guest Demo 1-Klik".
+
+## 2b. Self-hosting the server
+
+The server binds `127.0.0.1:8080` by default and stores everything in SQLite.
+
+| Variable | Purpose |
+|---|---|
+| `DISCORDO_ADDR` | bind address, for example `0.0.0.0:8080` |
+| `DISCORDO_DB` | SQLite file path |
+| `DISCORDO_TOKEN` | require a Bearer token on every request |
+| `DISCORDO_P2P=0` | disable the P2P node |
+| `DISCORDO_LIVEKIT_URL`, `_KEY`, `_SECRET` | issue real LiveKit voice tokens |
+
+A release binary plus `DISCORDO_ADDR=0.0.0.0:8080` is enough to serve a small team.
+
 
 ## 3. Tests before a PR
 

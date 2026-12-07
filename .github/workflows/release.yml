@@ -14,6 +14,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 20 }
       - name: Tailwind CSS
+        working-directory: crates/discordo-desktop
         run: |
           npm install
           npm run css
@@ -86,6 +87,7 @@ jobs:
           echo "ANDROID_HOME=${ANDROID_HOME:-/usr/local/lib/android/sdk}" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=${ANDROID_NDK_LATEST_HOME}" >> "$GITHUB_ENV"
       - name: Tailwind CSS
+        working-directory: crates/discordo-desktop
         run: |
           npm install
           npm run css
@@ -114,6 +116,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 20 }
       - name: Tailwind CSS
+        working-directory: crates/discordo-desktop
         run: |
           npm install
           npm run css
