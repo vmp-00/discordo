@@ -77,7 +77,12 @@ jobs:
         with: { node-version: 20 }
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
-      - uses: android-actions/setup-android@v3
+      # Runner ubuntu sudah punya SDK+NDK; `android-actions/setup-android`
+      # gagal karena paket `tools` sudah dihapus dari image 26.04.
+      - name: Pakai Android SDK/NDK bawaan runner
+        run: |
+          echo "ANDROID_HOME=${ANDROID_HOME:-/usr/local/lib/android/sdk}" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=${ANDROID_NDK_LATEST_HOME}" >> "$GITHUB_ENV"
       - name: Tailwind CSS
         run: |
           npm install

@@ -171,13 +171,18 @@ impl DiscordoClient {
         let mut events = Vec::new();
         {
             let mut st = self.write()?;
+            let changed = st.active_channel != channel_id;
             st.switch_channel(channel_id)?;
             if self.demo.load(Ordering::Relaxed) {
                 st.messages
                     .entry(channel_id.to_string())
                     .or_insert_with(|| crate::mock_data::messages(channel_id));
             }
-            events.push(Event::OnChannelSwitched(channel_id.to_string()));
+            // Idempotent: tanpa ini UI yang bereaksi pada `OnChannelSwitched`
+            // memanggil `switch_channel` lagi -> event -> render tak berujung.
+            if changed {
+                events.push(Event::OnChannelSwitched(channel_id.to_string()));
+            }
         }
         self.emit(&events);
         Ok(())

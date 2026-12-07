@@ -17,7 +17,9 @@ license = "MIT"
 [profile.release]
 opt-level = "z"
 lto = true
-strip = true
+# `strip = "debuginfo"` (bukan true): `strip = true` membuang section
+# `target_features` dan membuat wasm-bindgen gagal di rilis web.
+strip = "debuginfo"
 codegen-units = 1
 panic = "abort"
 
