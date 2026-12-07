@@ -7,7 +7,7 @@ title = "Discordo · Rust chat client"
 
 [bundle]
 identifier = "com.discordo.app"
-publisher = "Wildan Fitrah Amrullah"
+publisher = "vemprs"
 name = "Discordo"
 icon = ["icons/icon.ico", "icons/icon.png"]
 resources = ["assets/styles.css", "assets/livekit-bridge.js"]

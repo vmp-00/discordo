@@ -1,6 +1,6 @@
 # DESIGN.md · Discordo
 
-Direction owner: Wildan Fitrah Amrullah. Request: "UI mirip Discord".
+Direction owner: vemprs. Request: "UI mirip Discord".
 Arah ini eksplisit diminta, jadi R-30 (jangan meniru produk populer) di-override
 dengan catatan: struktur dan token ditiru, aset, logo, font, dan ikon Discord tidak.
 
