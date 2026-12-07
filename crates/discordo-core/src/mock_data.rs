@@ -178,7 +178,7 @@ fn m(
         content: content.into(),
         created_at: time.into(),
         edited: false,
-        pending: false,
+        status: MessageStatus::Sent,
         reactions: reactions
             .iter()
             .map(|(emoji, count, me)| Reaction {

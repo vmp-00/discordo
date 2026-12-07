@@ -2,8 +2,8 @@
   "name": "discordo-css",
   "private": true,
   "scripts": {
-    "css": "tailwindcss -i ./tailwind.css -o ./assets/styles.css --minify",
-    "css:watch": "tailwindcss -i ./tailwind.css -o ./assets/styles.css --watch"
+    "css": "tailwindcss -i ./tailwind.css -o ./crates/discordo-desktop/assets/styles.css --minify",
+    "css:watch": "tailwindcss -i ./tailwind.css -o ./crates/discordo-desktop/assets/styles.css --watch"
   },
   "devDependencies": {
     "@tailwindcss/cli": "^4.1.0",

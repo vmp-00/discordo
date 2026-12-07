@@ -38,7 +38,7 @@ pub fn MessageItem(message: Message, onreact: EventHandler<(String, String)>) ->
     let mut hover = use_signal(|| false);
     let msg = message.clone();
     let html = use_memo(move || render_markdown(&msg.content))();
-    let opacity = if message.pending { "0.7" } else { "1" };
+    let opacity = if message.pending() { "0.7" } else { "1" };
     let bg = if *hover.read() { "rgba(255,255,255,.025)" } else { "transparent" };
 
     rsx! {
@@ -72,7 +72,7 @@ pub fn MessageItem(message: Message, onreact: EventHandler<(String, String)>) ->
                     if message.edited {
                         span { class: "text-[10px]", style: "color: var(--muted);", "(diedit)" }
                     }
-                    if message.pending {
+                    if message.pending() {
                         Icon { name: "clock".to_string(), size: 11, color: "var(--muted)".to_string() }
                     }
                 }

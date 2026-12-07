@@ -2,7 +2,7 @@ use dioxus::prelude::*;
 
 use crate::components::chat::message_item::MessageItem;
 use crate::components::Icon;
-use crate::models::Message;
+use crate::models::{Message, MessageStatus};
 use crate::state::app_state::*;
 use crate::state::mock_data;
 
@@ -22,7 +22,7 @@ pub fn ThreadDrawer() -> Element {
         content: "Thread ini terbuka dari pesan yang kamu pilih. Balasan di bawah disimpan di memori.".into(),
         created_at: "20:41".into(),
         edited: false,
-        pending: false,
+        status: MessageStatus::Sent,
         reactions: vec![],
         reply_to: None,
         attachment: None,
@@ -38,7 +38,7 @@ pub fn ThreadDrawer() -> Element {
             content: "Setuju, thread bikin channel utama tetap rapi.".into(),
             created_at: "20:43".into(),
             edited: false,
-            pending: false,
+            status: MessageStatus::Sent,
             reactions: vec![crate::models::Reaction { emoji: "\u{1F44D}".into(), count: 2, me: false }],
             reply_to: None,
             attachment: None,
@@ -63,7 +63,7 @@ pub fn ThreadDrawer() -> Element {
             content: text,
             created_at: "baru saja".into(),
             edited: false,
-            pending: false,
+            status: MessageStatus::Sent,
             reactions: vec![],
             reply_to: None,
             attachment: None,

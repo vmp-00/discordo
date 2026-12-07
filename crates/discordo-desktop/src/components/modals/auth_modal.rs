@@ -29,7 +29,7 @@ pub fn AuthModal() -> Element {
                     toast(format!("Masuk sebagai {}", session.email));
                     set_sig(&AUTH_OPEN,  false);
                 }
-                Err(err) => error.set(Some(err)),
+                Err(err) => error.set(Some(err.to_string())),
             }
             busy.set(false);
         });

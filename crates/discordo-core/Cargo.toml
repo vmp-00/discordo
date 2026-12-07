@@ -1,0 +1,30 @@
+[package]
+name = "discordo-core"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Discordo domain core: models, state, Supabase/WS networking. No UI dependencies."
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4", "serde", "js"] }
+chrono = { version = "0.4", features = ["serde", "wasmbind"] }
+
+# native transport (desktop / android)
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"], optional = true }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"], optional = true }
+tokio-tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"], optional = true }
+futures-util = { version = "0.3", optional = true }
+
+# web transport (HTTP only; realtime on web goes through discordo-ffi)
+gloo-net = { version = "0.6", features = ["http"], optional = true }
+
+[features]
+default = []
+native-net = ["dep:reqwest", "dep:tokio", "dep:tokio-tungstenite", "dep:futures-util"]
+web-net = ["dep:gloo-net"]
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros"] }

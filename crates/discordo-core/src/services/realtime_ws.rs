@@ -1,9 +1,14 @@
-//! Supabase Realtime (Phoenix channels) — `postgres_changes` + `presence`.
+//! Supabase Realtime (Phoenix channels) — `postgres_changes`.
 //!
 //! Protokolnya sederhana: kirim `phx_join` ke topic `realtime:<schema>`,
 //! lalu terima frame `postgres_changes` setiap ada INSERT/UPDATE/DELETE.
 //! Heartbeat dikirim tiap 25 detik supaya koneksi tidak diputus.
+//!
+//! Fungsi payload/parse murni (bisa dites tanpa jaringan). `subscribe` native
+//! butuh feature `native-net`; versi web digarap di `discordo-ffi` (Phase 2)
+//! karena butuh jembatan JS, bukan `web-sys` di core.
 
+use crate::error::{DiscordoError, Result};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -70,29 +75,27 @@ pub fn parse_change(raw: &str) -> Option<ChangeEvent> {
 }
 
 // ---------------- native: tokio-tungstenite ----------------
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "native-net", not(target_arch = "wasm32")))]
 pub async fn subscribe(
     base: &str,
     anon_key: &str,
     tables: &[&str],
     on_change: impl Fn(ChangeEvent) + Send + 'static,
-) -> Result<(), String> {
+) -> Result<()> {
     use futures_util::{SinkExt, StreamExt};
     use tokio_tungstenite::tungstenite::Message;
 
     let url = realtime_url(base, anon_key);
     let (mut ws, _) = tokio_tungstenite::connect_async(&url)
         .await
-        .map_err(|e| format!("ws gagal: {e}"))?;
+        .map_err(|e| DiscordoError::Transport(format!("ws gagal: {e}")))?;
 
     let mut reference = 1u64;
     for table in tables {
         let topic = format!("realtime:public:{}", table);
-        ws.send(Message::Text(
-            join_payload(&topic, table, "public").to_string(),
-        ))
-        .await
-        .map_err(|e| format!("join gagal: {e}"))?;
+        ws.send(Message::Text(join_payload(&topic, table, "public").to_string()))
+            .await
+            .map_err(|e| DiscordoError::Transport(format!("join gagal: {e}")))?;
         reference += 1;
     }
 
@@ -102,9 +105,10 @@ pub async fn subscribe(
             _ = ticker.tick() => {
                 for table in tables {
                     let topic = format!("realtime:public:{}", table);
-                    let _ = ws.send(Message::Text(
+                    ws.send(Message::Text(
                         heartbeat_payload(&topic, reference).to_string()
-                    )).await;
+                    )).await
+                        .map_err(|e| DiscordoError::Transport(format!("heartbeat gagal: {e}")))?;
                     reference += 1;
                 }
             }
@@ -119,7 +123,7 @@ pub async fn subscribe(
                         let _ = ws.send(Message::Pong(payload)).await;
                     }
                     Some(Ok(Message::Close(_))) | None => return Ok(()),
-                    Some(Err(e)) => return Err(format!("ws error: {e}")),
+                    Some(Err(e)) => return Err(DiscordoError::Transport(format!("ws error: {e}"))),
                     _ => {}
                 }
             }
@@ -127,38 +131,14 @@ pub async fn subscribe(
     }
 }
 
-// ---------------- web: JS interop ----------------
-#[cfg(target_arch = "wasm32")]
+#[cfg(not(all(feature = "native-net", not(target_arch = "wasm32"))))]
 pub async fn subscribe(
-    base: &str,
-    anon_key: &str,
-    tables: &[&str],
-    on_change: impl Fn(ChangeEvent) + 'static,
-) -> Result<(), String> {
-    let url = realtime_url(base, anon_key);
-    let joins: Vec<String> = tables
-        .iter()
-        .map(|t| join_payload(&format!("realtime:public:{}", t), t, "public").to_string())
-        .collect();
-    let js = format!(
-        r#"
-        const ws = new WebSocket({url:?});
-        const joins = {joins:?};
-        ws.onopen = () => joins.forEach(j => ws.send(j));
-        ws.onmessage = (e) => {{ try {{ dioxus.send(e.data); }} catch (_) {{}} }};
-        setInterval(() => ws.send(JSON.stringify({{event:"heartbeat",topic:"phoenix",payload:{{}},ref:"1"}})), 25000);
-        "#,
-        url = url,
-        joins = joins
-    );
-
-    let mut eval = dioxus::prelude::document::eval(&js);
-    while let Ok(frame) = eval.recv::<String>().await {
-        if let Some(change) = parse_change(&frame) {
-            on_change(change);
-        }
-    }
-    Ok(())
+    _base: &str,
+    _anon_key: &str,
+    _tables: &[&str],
+    _on_change: impl Fn(ChangeEvent) + Send + 'static,
+) -> Result<()> {
+    Err(DiscordoError::TransportDisabled)
 }
 
 #[cfg(test)]
@@ -184,5 +164,12 @@ mod tests {
     #[test]
     fn ignores_other_events() {
         assert!(parse_change(r#"{"event":"phx_reply"}"#).is_none());
+    }
+
+    #[test]
+    fn join_payload_targets_one_table() {
+        let p = join_payload("realtime:public:messages", "messages", "public");
+        assert_eq!(p["event"], "phx_join");
+        assert_eq!(p["payload"]["config"]["postgres_changes"][0]["table"], "messages");
     }
 }

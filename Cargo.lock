@@ -1247,19 +1247,25 @@ dependencies = [
 name = "discordo"
 version = "0.1.0"
 dependencies = [
- "chrono",
  "dioxus",
- "futures-util",
- "getrandom 0.2.17",
- "gloo-net",
+ "discordo-core",
  "pulldown-cmark",
+ "tokio",
+]
+
+[[package]]
+name = "discordo-core"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "futures-util",
+ "gloo-net",
  "reqwest",
  "serde",
  "serde_json",
  "tokio",
  "tokio-tungstenite",
  "uuid",
- "wasm-bindgen",
 ]
 
 [[package]]

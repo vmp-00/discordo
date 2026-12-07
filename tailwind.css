@@ -1,8 +1,8 @@
 @import "tailwindcss";
 
 /* Rust sources are scanned for class names */
-@source "../src";
-@source "../index.html";
+@source "./crates/discordo-desktop/src";
+@source "./crates/discordo-desktop/index.html";
 
 /* ---------- Design tokens ----------
    Neutral diukur dari Discord web via CDP getComputedStyle (2026-12-05):

@@ -138,6 +138,16 @@ pub struct MessagePreview {
     pub content: String,
 }
 
+/// Status pengiriman pesan (Optimistic UI: `Sending` -> `Sent`/`Failed`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MessageStatus {
+    #[default]
+    Sent,
+    Sending,
+    Failed,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Message {
     pub id: String,
@@ -148,13 +158,20 @@ pub struct Message {
     pub content: String,
     pub created_at: String,
     pub edited: bool,
-    pub pending: bool,
+    /// Baris dari backend tidak punya kolom ini -> default `Sent`.
+    #[serde(default)]
+    pub status: MessageStatus,
     pub reactions: Vec<Reaction>,
     pub reply_to: Option<MessagePreview>,
     pub attachment: Option<String>,
 }
 
 impl Message {
+    /// Optimistic UI: pesan belum dikonfirmasi backend.
+    pub fn pending(&self) -> bool {
+        self.status == MessageStatus::Sending
+    }
+
     pub fn new(channel_id: &str, author: &Profile, content: &str) -> Self {
         Self {
             id: uuid::Uuid::new_v4().to_string(),
@@ -165,7 +182,7 @@ impl Message {
             content: content.to_string(),
             created_at: now_clock(),
             edited: false,
-            pending: true,
+            status: MessageStatus::Sending,
             reactions: Vec::new(),
             reply_to: None,
             attachment: None,

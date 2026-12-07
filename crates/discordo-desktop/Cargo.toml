@@ -1,0 +1,21 @@
+[package]
+name = "discordo"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Discordo — view layer (Dioxus) on top of discordo-core, for Web, Windows and Android"
+
+[dependencies]
+discordo-core = { path = "../discordo-core", default-features = false }
+dioxus = { version = "0.6", features = ["router"] }
+pulldown-cmark = { version = "0.12", default-features = false, features = ["html"] }
+
+# native-only
+tokio = { version = "1", features = ["time"], optional = true }
+
+[features]
+default = ["web"]
+web = ["dioxus/web", "discordo-core/web-net"]
+desktop = ["dioxus/desktop", "discordo-core/native-net", "dep:tokio"]
+mobile = ["dioxus/mobile", "discordo-core/native-net", "dep:tokio"]

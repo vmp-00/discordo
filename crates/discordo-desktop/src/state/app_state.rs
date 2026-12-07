@@ -25,14 +25,6 @@ impl Theme {
         }
     }
 
-    pub fn next(&self) -> Theme {
-        match self {
-            Theme::MidnightOled => Theme::Slate,
-            Theme::Slate => Theme::SoftNord,
-            Theme::SoftNord => Theme::MidnightOled,
-        }
-    }
-
     pub const ALL: [Theme; 3] = [
         Theme::Slate,
         Theme::MidnightOled,

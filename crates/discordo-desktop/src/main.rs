@@ -1,7 +1,8 @@
 mod components;
-mod models;
-mod services;
 mod state;
+
+// Model + service hidup di `discordo-core` (tanpa dioxus/web-sys).
+pub use discordo_core::{mock_data, models, services};
 
 use dioxus::prelude::*;
 

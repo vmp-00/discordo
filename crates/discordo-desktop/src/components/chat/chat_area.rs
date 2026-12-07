@@ -4,7 +4,7 @@ use crate::components::chat::message_input::MessageInput;
 use crate::components::chat::message_item::MessageItem;
 use crate::components::chat::thread_drawer::ThreadDrawer;
 use crate::components::Icon;
-use crate::models::{ChannelKind, Message};
+use crate::models::{ChannelKind, Message, MessageStatus};
 use crate::state::app_state::*;
 use crate::state::mock_data;
 
@@ -50,7 +50,7 @@ pub fn ChatArea() -> Element {
             content: text,
             created_at: now,
             edited: false,
-            pending: true,
+            status: MessageStatus::Sending,
             reactions: vec![],
             reply_to: None,
             attachment: None,
@@ -62,7 +62,7 @@ pub fn ChatArea() -> Element {
             sleep_ms(220).await;
             let mut list = messages.write();
             if let Some(last) = list.last_mut() {
-                last.pending = false;
+                last.status = MessageStatus::Sent;
             }
             drop(list);
 
@@ -88,7 +88,7 @@ pub fn ChatArea() -> Element {
                 content: replies[pick].to_string(),
                 created_at: "baru saja".into(),
                 edited: false,
-                pending: false,
+                status: MessageStatus::Sent,
                 reactions: vec![],
                 reply_to: None,
                 attachment: None,

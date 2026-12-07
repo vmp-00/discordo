@@ -100,6 +100,7 @@ pub fn AppTitleBar() -> Element {
 
 /// ponytail: closing the only window leaves the tao loop running in Dioxus 0.6,
 /// so exit the process explicitly. Drop this if upstream starts exiting on last close.
+#[cfg(feature = "desktop")]
 fn quit_now() {
     std::process::exit(0);
 }

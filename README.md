@@ -16,7 +16,7 @@ Chat ala Discord, **100% Rust** (Dioxus 0.6) · satu codebase untuk Web (WASM), 
 | RAM idle | puluhan MB | 200–400 MB |
 | Runtime | tidak ada (native WebView2) | Chromium + Node ditanam |
 | State | `GlobalSignal<T>` — tipe dicek compiler | konvensi JS, error saat runtime |
-| Target | satu `src/`, tiga target: WASM · Windows · Android | biasanya web/desktop terpisah |
+| Target | `discordo-core` murni + `discordo-desktop`, tiga target: WASM · Windows · Android | biasanya web/desktop terpisah |
 
 Tanpa `unsafe`, tanpa framework JS, tanpa bundler: Dioxus meng-compile `rsx!` langsung jadi renderer DOM/native.
 
@@ -34,18 +34,18 @@ Tanpa `unsafe`, tanpa framework JS, tanpa bundler: Dioxus meng-compile `rsx!` la
 ## Struktur
 
 ```
-src/
-  main.rs            entry + shortcut global
-  models/schema.rs   struct Rust untuk semua tabel
-  state/             app_state.rs (GlobalSignal) + mock_data.rs (Guest Demo)
-  services/          supabase_client.rs, realtime_ws.rs
-  components/
-    layout/          app_shell, server_sidebar, channel_sidebar, member_sidebar
-    chat/            chat_area, message_item, message_input, thread_drawer
-    voice/           voice_stage, voice_control_bar
-    modals/          command_palette, auth_modal, create_server_modal, settings_modal
-supabase/            schema.sql, seed.sql
-assets/              logo.svg, livekit-bridge.js, styles.css (hasil build)
+crates/
+  discordo-core/       Rust murni: models, state, mock data, Supabase, realtime
+    src/{lib,error,state,client}.rs
+    src/models/schema.rs
+    src/services/{supabase_client,realtime_ws}.rs
+    src/mock_data.rs
+    tests/guest_mode.rs
+  discordo-desktop/    lapisan tampilan Dioxus 0.6 (web · Windows · Android)
+    src/main.rs, src/state/app_state.rs
+    src/components/{layout,chat,voice,modals}/
+    assets/, index.html, Dioxus.toml
+supabase/              schema.sql, seed.sql
 ```
 
 ## Jalankan
@@ -54,8 +54,9 @@ Prasyarat: Rust (stable), `dx` 0.6, Node 18+ (untuk Tailwind).
 
 ```bash
 npm install
-npm run css                     # tailwind.css -> assets/styles.css
+npm run css                     # tailwind.css -> crates/discordo-desktop/assets/styles.css
 
+cd crates/discordo-desktop
 dx serve --platform web         # http://localhost:8080
 dx serve --platform desktop     # jendela native (WebView2)
 ```
@@ -63,7 +64,9 @@ dx serve --platform desktop     # jendela native (WebView2)
 Build rilis:
 
 ```bash
+cd crates/discordo-desktop
 dx bundle --platform desktop --release   # MSI + NSIS installer di target/dx/discordo/bundle/windows/bundle/
+cd ../.. && cargo test -p discordo-core   # 12 test core (Guest Mode, optimistic UI, observer)
 ```
 
 Deploy demo web (GitHub Pages, branch `gh-pages`):
