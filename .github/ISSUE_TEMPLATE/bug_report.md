@@ -1,33 +1,33 @@
 ---
 name: Bug report
-about: Laporkan bug yang bisa direproduksi
+about: Report a reproducible bug
 title: "[bug] "
 labels: bug
 assignees: ''
 ---
 
-## Ringkasan
-Satu paragraf: apa yang salah, di mana.
+## Summary
+One paragraph: what is broken, and where.
 
-## Langkah reproduksi
+## Steps to reproduce
 1.
 2.
 3.
 
-## Yang diharapkan
+## Expected
 ...
 
-## Yang terjadi
+## Actual
 ...
 
-## Lingkungan
-- Versi Discordo: (mis. v0.1.0, atau commit hash)
+## Environment
+- Discordo version: (e.g. v0.1.0, or a commit hash)
 - Target: web / desktop Windows / desktop Linux / desktop macOS / Android
-- OS + versi:
-- Mode koneksi: Guest Demo / Self-Hosted Server / P2P
+- OS + version:
+- Connection mode: Guest Demo / Self-Hosted Server / P2P
 
-## Bukti
-Screenshot, rekaman layar, atau log console. Tempel log sebagai teks, bukan gambar.
+## Evidence
+Screenshot, screen recording, or console log. Paste logs as text, not images.
 
-## Catatan tambahan
-Apakah bug muncul setelah update, setelah ganti mode koneksi, atau selalu?
+## Extra notes
+Did the bug appear after an update, after switching connection mode, or always?

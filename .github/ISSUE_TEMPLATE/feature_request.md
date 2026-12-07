@@ -1,18 +1,18 @@
 ---
 name: Feature request
-about: Usulkan fitur atau perbaikan UX
+about: Propose a feature or a UX improvement
 title: "[feat] "
 labels: enhancement
 assignees: ''
 ---
 
-## Masalah yang mau diselesaikan
-Siapa yang terdampak dan kenapa ini penting.
+## Problem to solve
+Who is affected, and why this matters.
 
-## Usulan solusi
-Deskripsi singkat perilaku yang diinginkan. Sertakan sketsa/mockup bila ada.
+## Proposed solution
+A short description of the behaviour you want. Include a sketch or mockup if you have one.
 
-## Alternatif yang dipertimbangkan
+## Alternatives considered
 ...
 
 ## Target
@@ -21,5 +21,5 @@ Deskripsi singkat perilaku yang diinginkan. Sertakan sketsa/mockup bila ada.
 - [ ] Android
 - [ ] Server / P2P
 
-## Dampak
-Apakah ini mengubah `discordo-core`, protokol, atau hanya UI?
+## Impact
+Does this change `discordo-core`, the protocol, or only the UI?
