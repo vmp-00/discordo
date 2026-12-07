@@ -2,7 +2,23 @@
 
 Chat ala Discord, **100% Rust** (Dioxus 0.6) · satu codebase untuk Web (WASM), Windows (`.exe`) dan Android (`.apk`).
 
-![Rust](https://img.shields.io/badge/Rust-2021-orange) ![Dioxus](https://img.shields.io/badge/Dioxus-0.6-6366F1) ![Tailwind](https://img.shields.io/badge/Tailwind-4-22D3EE)
+![Rust](https://img.shields.io/badge/Rust-2021-orange) ![Dioxus](https://img.shields.io/badge/Dioxus-0.6-6366F1) ![Tailwind](https://img.shields.io/badge/Tailwind-4-22D3EE) ![lisensi](https://img.shields.io/badge/lisensi-MIT-22C55E)
+
+**[Demo langsung (WASM)](https://wildanfitrah3009-ux.github.io/discordo/)** · tanpa install, tanpa backend.
+
+![Discordo di Windows](docs/screenshot-desktop.png)
+
+## Kenapa Rust
+
+| | Discordo (Rust + Dioxus) | Klien Electron sejenis |
+|---|---|---|
+| Biner Windows | ~4 MB (`.exe`), 1,4 MB installer | 80–150 MB |
+| RAM idle | puluhan MB | 200–400 MB |
+| Runtime | tidak ada (native WebView2) | Chromium + Node ditanam |
+| State | `GlobalSignal<T>` — tipe dicek compiler | konvensi JS, error saat runtime |
+| Target | satu `src/`, tiga target: WASM · Windows · Android | biasanya web/desktop terpisah |
+
+Tanpa `unsafe`, tanpa framework JS, tanpa bundler: Dioxus meng-compile `rsx!` langsung jadi renderer DOM/native.
 
 ## Fitur
 
