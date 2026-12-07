@@ -92,10 +92,15 @@ jobs:
       - name: Build android bundle
         working-directory: crates/discordo-desktop
         run: dx bundle --platform android --release
+      # `--release` menghasilkan AAB (bukan APK) di target/dx/.../release/android,
+      # bukan di bundle/android. Tanpa path ini artefak kosong tanpa gagal.
       - uses: actions/upload-artifact@v4
         with:
           name: discordo-android
-          path: target/dx/discordo/bundle/android/**/*.apk
+          if-no-files-found: error
+          path: |
+            target/dx/discordo/release/android/**/*.aab
+            target/dx/discordo/release/android/**/*.apk
 
   build-web:
     runs-on: ubuntu-latest
