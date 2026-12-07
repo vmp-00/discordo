@@ -35,18 +35,24 @@ Tanpa `unsafe`, tanpa framework JS, tanpa bundler: Dioxus meng-compile `rsx!` la
 
 ```
 crates/
-  discordo-core/       Rust murni: models, state, mock data, Supabase, realtime
-    src/{lib,error,state,client}.rs
+  discordo-core/       Rust murni: models, state, crypto E2EE, cache SQLite, voice
+    src/{lib,error,state,client,crypto,cache,voice}.rs
     src/models/schema.rs
     src/services/{supabase_client,realtime_ws}.rs
     src/mock_data.rs
-    tests/guest_mode.rs
+    tests/{guest_mode,cache_persistence}.rs
+  discordo-ffi/        UniFFI (Kotlin Android .so · Swift iOS) + wasm-bindgen (Web)
+    src/lib.rs, src/web.rs, src/bin/uniffi-bindgen.rs
   discordo-desktop/    lapisan tampilan Dioxus 0.6 (web · Windows · Android)
-    src/main.rs, src/state/app_state.rs
+    src/main.rs, src/state/{app_state,bridge}.rs
     src/components/{layout,chat,voice,modals}/
     assets/, index.html, Dioxus.toml
 supabase/              schema.sql, seed.sql
 ```
+
+`discordo-desktop` tidak menyimpan state sendiri lagi: `state/bridge.rs` membuat satu
+`DiscordoClient` (Guest Demo Mode) dan meneruskan `StateObserver` ke `GlobalSignal`,
+jadi feed chat, optimistic UI, balasan bot, dan kontrol voice semuanya berasal dari core.
 
 ## Jalankan
 
@@ -85,6 +91,36 @@ Android (JDK 17, Android SDK + NDK 26, `rustup target add aarch64-linux-android`
 export JAVA_HOME="C:/Program Files/Microsoft/jdk-17"
 export ANDROID_HOME="D:/Android/Sdk" NDK_HOME="$ANDROID_HOME/ndk/26.3.11579264"
 dx build --platform android
+```
+
+## FFI & bindings (Phase 2)
+
+`crates/discordo-ffi` mengekspor `FfiClient` (UniFFI object), `FfiObserver`
+(callback interface), serta helper E2EE `generate_identity` / `identity_public` /
+`seal_dm` / `open_dm`. Semua event lintas bahasa berbentuk JSON string.
+
+```bash
+# Kotlin (Android) + Swift (iOS) dari satu build cdylib
+cargo build -p discordo-ffi --release
+cargo run -p discordo-ffi --bin uniffi-bindgen -- generate \
+  --library target/release/discordo_ffi.dll \
+  --language kotlin --out-dir bindings/kotlin
+cargo run -p discordo-ffi --bin uniffi-bindgen -- generate \
+  --library target/release/discordo_ffi.dll \
+  --language swift --out-dir bindings/swift
+
+# Android aarch64 (.so) — NDK 26
+rustup target add aarch64-linux-android
+cargo build -p discordo-ffi --release --target aarch64-linux-android \
+  --config 'target.aarch64-linux-android.linker="D:/Android/Sdk/ndk/26.3.11579264/toolchains/llvm/prebuilt/windows-x86_64/bin/aarch64-linux-android24-clang.cmd"'
+```
+
+Web (`wasm-bindgen`, tanpa SQLite):
+
+```bash
+rustup target add wasm32-unknown-unknown
+cargo check -p discordo-ffi --no-default-features --features web --target wasm32-unknown-unknown
+wasm-pack build crates/discordo-ffi --no-default-features --features web --target web
 ```
 
 ## Konfigurasi backend (opsional)

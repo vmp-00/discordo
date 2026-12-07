@@ -4,8 +4,9 @@ use crate::components::chat::message_input::MessageInput;
 use crate::components::chat::message_item::MessageItem;
 use crate::components::chat::thread_drawer::ThreadDrawer;
 use crate::components::Icon;
-use crate::models::{ChannelKind, Message, MessageStatus};
+use crate::models::{ChannelKind, Message};
 use crate::state::app_state::*;
+use crate::state::bridge;
 use crate::state::mock_data;
 
 #[component]
@@ -21,11 +22,34 @@ pub fn ChatArea() -> Element {
         .map(|s| s.accent_color.clone())
         .unwrap_or_else(|| "#5865F2".to_string());
 
-    let mut messages = use_signal(|| mock_data::messages(&channel_id));
-    // Reset feed saat channel berganti.
+    // Feed = snapshot `discordo-core`; re-render saat observer menaikkan REV.
+    let mut messages = use_signal(|| core_messages(&channel_id));
     use_effect(move || {
+        let _ = bridge::REV();
         let ch = ACTIVE_CHANNEL();
-        messages.set(mock_data::messages(&ch));
+        let _ = bridge::client().switch_channel(&ch);
+        let fresh = core_messages(&ch);
+        // Reaksi belum ada di core: pertahankan toggle lokal saat re-seed.
+        let prev = messages.peek().clone();
+        messages.set(
+            fresh
+                .into_iter()
+                .map(|mut m| {
+                    if let Some(old) = prev.iter().find(|p| p.id == m.id) {
+                        m.reactions = old.reactions.clone();
+                    }
+                    m
+                })
+                .collect(),
+        );
+    });
+
+    // Ticker core: konfirmasi `Sending` -> `Sent` dan balasan bot 1.5 s.
+    use_future(move || async move {
+        loop {
+            sleep_ms(200).await;
+            let _ = bridge::client().tick(bridge::now_ms());
+        }
     });
 
     let name = channel
@@ -36,64 +60,10 @@ pub fn ChatArea() -> Element {
     let kind = channel.as_ref().map(|c| c.kind.clone()).unwrap_or(ChannelKind::Text);
 
     let onsend = EventHandler::new(move |text: String| {
-        let now = "baru saja".to_string();
         let ch = ACTIVE_CHANNEL();
-        let me = mock_data::demo_user();
-        let mut list = messages.write();
-        let next_id = format!("local-{}", list.len());
-        list.push(Message {
-            id: next_id,
-            channel_id: ch.clone(),
-            author_id: me.id.clone(),
-            author_name: me.display_name.clone(),
-            author_color: me.accent_color.clone(),
-            content: text,
-            created_at: now,
-            edited: false,
-            status: MessageStatus::Sending,
-            reactions: vec![],
-            reply_to: None,
-            attachment: None,
-        });
-        drop(list);
-
-        // Optimistic UI: langsung tampil (pending), lalu "terkonfirmasi".
-        spawn(async move {
-            sleep_ms(220).await;
-            let mut list = messages.write();
-            if let Some(last) = list.last_mut() {
-                last.status = MessageStatus::Sent;
-            }
-            drop(list);
-
-            if !GUEST_MODE() {
-                return;
-            }
-
-            // Bot demo: balas 1.5 detik setelah pesan terakhir.
-            sleep_ms(1300).await;
-            set_sig(&TYPING,  true);
-            sleep_ms(900).await;
-            set_sig(&TYPING,  false);
-            let replies = mock_data::bot_replies();
-            let pick = (messages.read().len() + ch.len()) % replies.len();
-            let mut list = messages.write();
-            let next_id = format!("bot-{}", list.len());
-            list.push(Message {
-                id: next_id,
-                channel_id: ch.clone(),
-                author_id: "bot".into(),
-                author_name: "Discordo Bot".into(),
-                author_color: "#22C55E".into(),
-                content: replies[pick].to_string(),
-                created_at: "baru saja".into(),
-                edited: false,
-                status: MessageStatus::Sent,
-                reactions: vec![],
-                reply_to: None,
-                attachment: None,
-            });
-        });
+        if let Err(e) = bridge::client().send_message(&ch, &text) {
+            toast(e.to_string());
+        }
         scroll_feed();
     });
 
@@ -250,6 +220,16 @@ pub fn ChatArea() -> Element {
     }
 }
 
+/// Feed kanal dari snapshot core (riwayat Guest Demo Mode sudah ter-seed).
+fn core_messages(channel_id: &str) -> Vec<Message> {
+    bridge::client()
+        .snapshot()
+        .messages
+        .get(channel_id)
+        .cloned()
+        .unwrap_or_default()
+}
+
 fn scroll_feed() {
     spawn(async {
         let _ = document::eval(
@@ -259,12 +239,12 @@ fn scroll_feed() {
     });
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(feature = "desktop", feature = "mobile"))]
 async fn sleep_ms(ms: u64) {
     tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(not(any(feature = "desktop", feature = "mobile")))]
 async fn sleep_ms(ms: u64) {
     let _ = document::eval(&format!("await new Promise(r => setTimeout(r, {ms}));")).await;
 }

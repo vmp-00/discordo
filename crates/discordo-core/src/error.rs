@@ -18,6 +18,10 @@ pub enum DiscordoError {
     Parse(String),
     /// Lock state teracuni (panic di thread lain).
     Poisoned,
+    /// Enkripsi/dekripsi DM gagal (kunci salah, ciphertext rusak).
+    Crypto(String),
+    /// Cache SQLite gagal dibuka/ditulis.
+    Cache(String),
 }
 
 impl fmt::Display for DiscordoError {
@@ -30,6 +34,8 @@ impl fmt::Display for DiscordoError {
             Self::Transport(msg) => write!(f, "koneksi gagal: {msg}"),
             Self::Parse(msg) => write!(f, "respons tidak valid: {msg}"),
             Self::Poisoned => f.write_str("state lock rusak"),
+            Self::Crypto(msg) => write!(f, "kripto gagal: {msg}"),
+            Self::Cache(msg) => write!(f, "cache gagal: {msg}"),
         }
     }
 }

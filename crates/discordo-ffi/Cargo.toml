@@ -1,0 +1,32 @@
+[package]
+name = "discordo-ffi"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "UniFFI (Kotlin/Swift) + wasm-bindgen bindings for discordo-core"
+
+[lib]
+name = "discordo_ffi"
+crate-type = ["cdylib", "staticlib", "lib"]
+
+[dependencies]
+discordo-core = { path = "../discordo-core" }
+serde_json = "1"
+uniffi = { version = "0.28", features = ["cli"] }
+thiserror = "1"
+
+# wasm-bindgen hanya untuk target web
+wasm-bindgen = { version = "0.2", optional = true }
+js-sys = { version = "0.3", optional = true }
+
+[features]
+default = ["cache"]
+# cache offline (native only; wasm build: --no-default-features --features web)
+cache = ["discordo-core/cache"]
+web = ["dep:wasm-bindgen", "dep:js-sys"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = []

@@ -76,12 +76,12 @@ pub fn toast(msg: impl Into<String>) {
 }
 
 // Timer lintas-platform: tokio di native, gloo-timers di web.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(feature = "desktop", feature = "mobile"))]
 async fn gloo_timers_sleep(ms: u64) {
     tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(not(any(feature = "desktop", feature = "mobile")))]
 async fn gloo_timers_sleep(ms: u64) {
     // setTimeout sederhana lewat eval agar tidak menambah dependensi.
     let js = format!(

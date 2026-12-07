@@ -1,0 +1,4 @@
+module discordo_ffiFFI {
+    header "discordo_ffiFFI.h"
+    export *
+}

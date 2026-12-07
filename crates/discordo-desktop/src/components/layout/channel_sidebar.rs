@@ -3,6 +3,7 @@ use dioxus::prelude::*;
 use crate::components::{Avatar, Icon};
 use crate::models::ChannelKind;
 use crate::state::app_state::*;
+use crate::state::bridge;
 use crate::state::mock_data;
 
 #[component]
@@ -193,8 +194,14 @@ fn ChannelRow(id: String, name: String, kind: ChannelKind, unread: u32, active: 
             onmouseleave: move |_| hover.set(false),
             onclick: move |_| {
                 if kind == ChannelKind::Voice {
-                    set_sig(&VOICE_JOINED,  true);
-                    toast(format!("Bergabung ke {name}"));
+                    // Token voice asli datang dari backend; Guest Demo memakai placeholder.
+                    match bridge::client().join_voice("wss://guest.invalid/voice", "guest-demo") {
+                        Ok(()) => {
+                            set_sig(&VOICE_JOINED,  true);
+                            toast(format!("Bergabung ke {name}"));
+                        }
+                        Err(e) => toast(e.to_string()),
+                    }
                 } else {
                     set_sig(&ACTIVE_CHANNEL,  id.clone());
                     set_sig(&ACTIVE_DM,  None);

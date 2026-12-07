@@ -21,7 +21,7 @@ pub struct VoiceState {
     pub screen: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AppState {
     pub me: Profile,
     pub servers: Vec<Server>,

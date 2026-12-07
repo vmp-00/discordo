@@ -39,6 +39,7 @@ fn main() {
 
 #[component]
 fn App() -> Element {
+    use_hook(state::bridge::init);
     let theme = THEME();
     let toast = TOAST();
 

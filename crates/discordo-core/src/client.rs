@@ -38,6 +38,9 @@ pub struct DiscordoClient {
     state: Arc<RwLock<AppState>>,
     observers: Mutex<Vec<(SubscriptionId, Arc<dyn StateObserver>)>>,
     next_id: AtomicU64,
+    #[cfg(feature = "cache")]
+    cache: Option<Arc<crate::cache::Cache>>,
+    voice: Mutex<Option<Arc<dyn crate::voice::VoiceTransport>>>,
 }
 
 impl DiscordoClient {
@@ -46,7 +49,98 @@ impl DiscordoClient {
             state: Arc::new(RwLock::new(AppState::new_guest())),
             observers: Mutex::new(Vec::new()),
             next_id: AtomicU64::new(1),
+            #[cfg(feature = "cache")]
+            cache: None,
+            voice: Mutex::new(Some(Arc::new(crate::voice::SimulatedTransport::default()))),
         }
+    }
+
+    /// Pasang backend voice (mis. LiveKit native) menggantikan simulasi.
+    pub fn set_voice_transport(&self, transport: Arc<dyn crate::voice::VoiceTransport>) {
+        if let Ok(mut slot) = self.voice.lock() {
+            *slot = Some(transport);
+        }
+    }
+
+    fn transport(&self) -> Option<Arc<dyn crate::voice::VoiceTransport>> {
+        self.voice.lock().ok().and_then(|s| s.clone())
+    }
+
+    /// Masuk voice channel. State di core + backend voice ikut diperbarui.
+    pub fn join_voice(&self, url: &str, token: &str) -> Result<()> {
+        if let Some(t) = self.transport() {
+            t.join(url, token)?;
+        }
+        let mut st = self.write()?;
+        st.voice.joined = true;
+        st.voice.muted = false;
+        st.voice.deafened = false;
+        Ok(())
+    }
+
+    pub fn leave_voice(&self) -> Result<()> {
+        if let Some(t) = self.transport() {
+            t.leave()?;
+        }
+        let mut st = self.write()?;
+        st.voice = crate::state::VoiceState::default();
+        Ok(())
+    }
+
+    /// Toggle mute; deafen otomatis mematikan mic (aturan Discord).
+    pub fn toggle_mute(&self) -> Result<bool> {
+        let muted = {
+            let mut st = self.write()?;
+            let muted = st.toggle_mute();
+            muted
+        };
+        if let Some(t) = self.transport() {
+            t.set_muted(muted)?;
+        }
+        Ok(muted)
+    }
+
+    pub fn toggle_deafen(&self) -> Result<bool> {
+        let deafened = {
+            let mut st = self.write()?;
+            let deafened = st.toggle_deafen();
+            deafened
+        };
+        if let Some(t) = self.transport() {
+            t.set_deafened(deafened)?;
+            t.set_muted(deafened)?;
+        }
+        Ok(deafened)
+    }
+
+    /// Guest mode + cache SQLite: riwayat tersimpan langsung terpasang sebelum
+    /// UI menggambar frame pertama (0 ms, tanpa jaringan).
+    #[cfg(feature = "cache")]
+    pub fn open_cached(path: impl AsRef<std::path::Path>) -> Result<Self> {
+        let cache = Arc::new(crate::cache::Cache::open(path)?);
+        let client = Self {
+            cache: Some(cache),
+            ..Self::new_guest()
+        };
+        client.hydrate()?;
+        Ok(client)
+    }
+
+    /// Isi `messages` dari cache untuk setiap channel yang punya riwayat.
+    #[cfg(feature = "cache")]
+    pub fn hydrate(&self) -> Result<()> {
+        let Some(cache) = self.cache.clone() else {
+            return Ok(());
+        };
+        let mut st = self.write()?;
+        let ids: Vec<String> = st.channels.iter().map(|c| c.id.clone()).collect();
+        for id in ids {
+            let cached = cache.load_channel(&id)?;
+            if !cached.is_empty() {
+                st.messages.insert(id, cached);
+            }
+        }
+        Ok(())
     }
 
     /// Salinan state untuk dirender (UI tidak boleh memegang lock).
@@ -117,6 +211,7 @@ impl DiscordoClient {
             Event::OnTyping(true),
         ];
         self.emit(&events);
+        self.persist(&message);
         Ok(message.id)
     }
 
@@ -136,10 +231,12 @@ impl DiscordoClient {
                 .filter(|(_, due)| **due <= now)
                 .map(|(id, _)| id.clone())
                 .collect();
+            let mut touched: Vec<Message> = Vec::new();
             for id in sent {
                 st.outbox.remove(&id);
                 if let Some(msg) = find_mut(&mut st.messages, &id) {
                     msg.status = MessageStatus::Sent;
+                    touched.push(msg.clone());
                 }
                 events.push(Event::OnMessageStatus {
                     id,
@@ -181,7 +278,12 @@ impl DiscordoClient {
                     .push(bot.clone());
                 st.typing = false;
                 events.push(Event::OnTyping(false));
-                events.push(Event::OnNewMessage(bot));
+                events.push(Event::OnNewMessage(bot.clone()));
+                touched.push(bot);
+            }
+            drop(st);
+            for msg in touched {
+                self.persist(&msg);
             }
         }
         self.emit(&events);
@@ -219,6 +321,15 @@ impl DiscordoClient {
         self.state
             .write()
             .map_err(|_| DiscordoError::Poisoned)
+    }
+
+    /// Tulis satu pesan ke cache bila aktif. Kegagalan cache tidak boleh
+    /// menggagalkan pengiriman (UI sudah optimistis).
+    fn persist(&self, _message: &Message) {
+        #[cfg(feature = "cache")]
+        if let Some(cache) = &self.cache {
+            let _ = cache.save_message(_message);
+        }
     }
 
     fn emit(&self, events: &[Event]) {

@@ -10,12 +10,13 @@ description = "Discordo — view layer (Dioxus) on top of discordo-core, for Web
 discordo-core = { path = "../discordo-core", default-features = false }
 dioxus = { version = "0.6", features = ["router"] }
 pulldown-cmark = { version = "0.12", default-features = false, features = ["html"] }
+js-sys = { version = "0.3", optional = true }
 
 # native-only
 tokio = { version = "1", features = ["time"], optional = true }
 
 [features]
 default = ["web"]
-web = ["dioxus/web", "discordo-core/web-net"]
+web = ["dioxus/web", "discordo-core/web-net", "dep:js-sys"]
 desktop = ["dioxus/desktop", "discordo-core/native-net", "dep:tokio"]
 mobile = ["dioxus/mobile", "discordo-core/native-net", "dep:tokio"]
