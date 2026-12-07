@@ -43,16 +43,22 @@ impl AppState {
         Self { db: Arc::new(db), events, token }
     }
 
-    pub fn store(&self, channel_id: &str, author: &Author, content: &str) -> Result<WireMessage, ServerError> {
+    pub fn store(
+        &self,
+        channel_id: &str,
+        author: &Author,
+        content: &str,
+        attachment: Option<&str>,
+    ) -> Result<WireMessage, ServerError> {
         let content = content.trim();
-        if content.is_empty() {
+        if content.is_empty() && attachment.is_none() {
             return Err(ServerError::BadRequest("content kosong"));
         }
         if content.len() > 4_000 {
             return Err(ServerError::BadRequest("content terlalu panjang"));
         }
         let now = now_ms();
-        let msg = self.db.insert(channel_id, author, content, now)?;
+        let msg = self.db.insert(channel_id, author, content, attachment, now)?;
         // Tidak ada subscriber = tidak apa-apa.
         let _ = self.events.send(Event::Message { message: msg.clone() });
         Ok(msg)
@@ -99,6 +105,9 @@ pub fn router(state: AppState) -> Router {
         .route("/upload", post(upload))
         .route("/files/{name}", get(serve_file))
         .route("/channels/{channel_id}/messages", get(list_messages).post(post_message))
+        .route("/keys", post(put_key))
+        .route("/users/{name}/key", get(get_key))
+        .route("/dm", get(list_dms).post(open_dm))
         .route("/ws", get(ws_upgrade));
 
     #[cfg(feature = "p2p")]
@@ -295,6 +304,94 @@ async fn create_channel(
     ))
 }
 
+// ------------------------------------------------------- E2EE keys & DM
+#[derive(Debug, Deserialize)]
+struct KeyBody {
+    public_key: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct DmBody {
+    username: String,
+}
+
+#[derive(Debug, Serialize)]
+struct DmOut {
+    id: String,
+    peer: UserOut,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    public_key: Option<String>,
+}
+
+/// `POST /keys` simpan public key X25519 milik user yang login.
+async fn put_key(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<KeyBody>,
+) -> Result<StatusCode, ServerError> {
+    let user = session_user(&state, &headers)?.ok_or(ServerError::Unauthorized)?;
+    let key = body.public_key.trim().to_ascii_lowercase();
+    if key.len() != 64 || !key.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(ServerError::BadRequest("public key harus 64 karakter hex"));
+    }
+    state.db.set_key(&user.id, &key)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `GET /users/{name}/key` public key lawan bicara (untuk segel DM).
+async fn get_key(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(name): Path<String>,
+) -> Result<Json<serde_json::Value>, ServerError> {
+    authorized(&state, &headers)?;
+    let user = state
+        .db
+        .user_by_name(name.trim())?
+        .ok_or(ServerError::BadRequest("user tidak ada"))?;
+    let key = state
+        .db
+        .key_of(&user.id)?
+        .ok_or(ServerError::BadRequest("user belum punya public key"))?;
+    Ok(Json(serde_json::json!({ "username": user.name, "public_key": key })))
+}
+
+fn dm_out(state: &AppState, id: String, peer: db::UserRow) -> DmOut {
+    DmOut {
+        id,
+        public_key: state.db.key_of(&peer.id).ok().flatten(),
+        peer: UserOut { id: peer.id, name: peer.name },
+    }
+}
+
+/// `POST /dm` buka (atau ambil) DM dengan username lain.
+async fn open_dm(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<DmBody>,
+) -> Result<(StatusCode, Json<DmOut>), ServerError> {
+    let me = session_user(&state, &headers)?.ok_or(ServerError::Unauthorized)?;
+    let peer = state
+        .db
+        .user_by_name(body.username.trim())?
+        .ok_or(ServerError::BadRequest("user tidak ada"))?;
+    if peer.id == me.id {
+        return Err(ServerError::BadRequest("tidak bisa DM diri sendiri"));
+    }
+    let id = state.db.open_dm(&me.id, &peer.id)?;
+    Ok((StatusCode::CREATED, Json(dm_out(&state, id, peer))))
+}
+
+/// `GET /dm` daftar DM milik user yang login.
+async fn list_dms(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<DmOut>>, ServerError> {
+    let me = session_user(&state, &headers)?.ok_or(ServerError::Unauthorized)?;
+    let rows = state.db.dms_for(&me.id)?;
+    Ok(Json(rows.into_iter().map(|(id, peer)| dm_out(&state, id, peer)).collect()))
+}
+
 // ------------------------------------------------------------ upload
 fn store_upload(
     state: &AppState,
@@ -403,7 +500,11 @@ async fn list_messages(
 
 #[derive(Debug, Deserialize)]
 struct PostBody {
+    #[serde(default)]
     content: String,
+    /// Path hasil `POST /upload` (`/files/x.png`).
+    #[serde(default)]
+    attachment: Option<String>,
     #[serde(default)]
     author: Option<Author>,
 }
@@ -420,8 +521,15 @@ async fn post_message(
     Json(body): Json<PostBody>,
 ) -> Result<(StatusCode, Json<PostResponse>), ServerError> {
     authorized(&state, &headers)?;
-    let author = body.author.unwrap_or(Author { id: "u-anon".into(), name: "Anonim".into() });
-    let message = state.store(&channel_id, &author, &body.content)?;
+    // Penulis = user sesi; body.author hanya untuk klien tanpa login.
+    let author = match session_user(&state, &headers)? {
+        Some(u) => Author { id: u.id, name: u.name },
+        None => body.author.unwrap_or(Author { id: "u-anon".into(), name: "Anonim".into() }),
+    };
+    let attachment = body.attachment.as_deref().map(str::trim).filter(|a| {
+        a.starts_with("/files/") && a.len() <= 256 && !a.contains("..")
+    });
+    let message = state.store(&channel_id, &author, &body.content, attachment)?;
     Ok((StatusCode::CREATED, Json(PostResponse { message })))
 }
 
@@ -463,7 +571,7 @@ async fn handle_socket(socket: WebSocket, state: AppState) {
                         },
                         Request::Send { channel_id, content } => {
                             let who = author.clone().unwrap_or(Author { id: "u-anon".into(), name: "Anonim".into() });
-                            match state.store(&channel_id, &who, &content) {
+                            match state.store(&channel_id, &who, &content, None) {
                                 // Broadcast sudah mengirim `Message` ke semua klien; balas ack ringan.
                                 Ok(_) => Event::Pong,
                                 Err(e) => Event::Error { code: "store".into(), message: e.to_string() },

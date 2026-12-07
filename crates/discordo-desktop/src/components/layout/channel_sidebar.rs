@@ -4,6 +4,7 @@ use crate::components::{Avatar, Icon};
 use crate::models::ChannelKind;
 use crate::state::app_state::*;
 use crate::state::bridge;
+use crate::state::conn;
 use crate::state::data;
 use crate::state::mock_data;
 
@@ -14,6 +15,7 @@ pub fn ChannelSidebar() -> Element {
     let server = servers.get(server_idx).cloned();
     let active_channel = ACTIVE_CHANNEL();
     let mut collapsed = use_signal(Vec::<String>::new);
+    let mut dm_name = use_signal(String::new);
     let me = data::me();
     let members = data::members(&server.clone().map(|s| s.id).unwrap_or_default());
     let online = members.iter().filter(|m| m.status != crate::models::Presence::Offline).count();
@@ -40,6 +42,72 @@ pub fn ChannelSidebar() -> Element {
                     div { class: "text-[11px] truncate", style: "color: var(--muted);", "{online} online" }
                 }
                 Icon { name: "chevron-down".to_string(), size: 16 }
+            }
+
+            // DM
+            div { class: "px-2 pt-2 pb-1 shrink-0",
+                div { class: "flex items-center justify-between px-1",
+                    span { class: "text-[11px] font-semibold uppercase tracking-wider", style: "color: var(--muted);", "Pesan langsung" }
+                    button {
+                        class: "w-5 h-5 rounded flex items-center justify-center transition-colors hover:bg-white/10",
+                        style: "color: var(--muted);",
+                        title: "Pesan baru", aria_label: "Pesan baru",
+                        onclick: move |_| set_sig(&conn::DM_OPEN, !conn::DM_OPEN()),
+                        Icon { name: "plus".to_string(), size: 13 }
+                    }
+                }
+                if conn::DM_OPEN() {
+                    div { class: "flex gap-1 mt-1.5",
+                        input {
+                            class: "flex-1 min-w-0 px-2 py-1 rounded-md text-[12px] outline-none",
+                            style: "background: var(--hover); color: var(--fg); border: 1px solid var(--line);",
+                            placeholder: "@username",
+                            value: "{dm_name}",
+                            oninput: move |e| dm_name.set(e.value()),
+                        }
+                        button {
+                            class: "px-2 py-1 rounded-md text-[12px] font-medium",
+                            style: "background: var(--accent, #5865F2); color: #fff;",
+                            onclick: move |_| {
+                                let name = dm_name().trim().to_string();
+                                if name.is_empty() { return; }
+                                spawn(async move {
+                                    match conn::open_dm(name).await {
+                                        Ok(()) => { set_sig(&conn::DM_OPEN, false); dm_name.set(String::new()); toast("DM dibuka"); }
+                                        Err(e) => toast(e),
+                                    }
+                                });
+                            },
+                            "Buka"
+                        }
+                    }
+                }
+                for dm in conn::DMS().iter() {
+                    {
+                        let id = dm.id.clone();
+                        let active = ACTIVE_DM().as_deref() == Some(id.as_str());
+                        let style = if active { "background: rgba(255,255,255,.07); color: #fff;" } else { "color: #8b90a0;" };
+                        rsx! {
+                            button {
+                                key: "{dm.id}",
+                                class: "w-full mt-[1px] px-2 py-1.5 rounded-lg flex items-center gap-2 text-left transition-colors hover:bg-white/[0.04]",
+                                style: "{style}",
+                                onclick: move |_| {
+                                    let id = id.clone();
+                                    spawn(async move {
+                                        if let Err(e) = conn::select_dm(&id).await { toast(e); }
+                                    });
+                                    set_sig(&DRAWER_LEFT, false);
+                                },
+                                Avatar { name: dm.peer.name.clone(), color: "#5865F2".to_string(), size: 20, status: None }
+                                span { class: "flex-1 truncate text-[13px]", "{dm.peer.name}" }
+                                if dm.public_key.is_none() {
+                                    span { style: "color: #FACC15; font-size: 10px;", title: "Peer belum punya kunci E2EE", "!" }
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             // channels

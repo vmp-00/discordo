@@ -55,6 +55,7 @@ impl Db {
                  author_id   TEXT NOT NULL,
                  author_name TEXT NOT NULL,
                  content     TEXT NOT NULL,
+                 attachment  TEXT,
                  sent_at     INTEGER NOT NULL
              );
              CREATE INDEX IF NOT EXISTS idx_messages_channel ON messages(channel_id, seq);
@@ -82,8 +83,21 @@ impl Db {
                  name TEXT PRIMARY KEY,
                  mime TEXT NOT NULL,
                  body BLOB NOT NULL
-             );",
+             );
+             CREATE TABLE IF NOT EXISTS keys (
+                 user_id    TEXT PRIMARY KEY,
+                 public_key TEXT NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS dm (
+                 id      TEXT PRIMARY KEY,
+                 a       TEXT NOT NULL,
+                 b       TEXT NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS idx_dm_a ON dm(a);
+             CREATE INDEX IF NOT EXISTS idx_dm_b ON dm(b);",
         )?;
+        // Migrasi: DB lama belum punya kolom `attachment`.
+        let _ = conn.execute("ALTER TABLE messages ADD COLUMN attachment TEXT", []);
         Ok(Self { conn: Mutex::new(conn) })
     }
 
@@ -92,14 +106,15 @@ impl Db {
         channel_id: &str,
         author: &Author,
         content: &str,
+        attachment: Option<&str>,
         sent_at: i64,
     ) -> Result<WireMessage, DbError> {
         let id = uuid::Uuid::new_v4().to_string();
         let conn = self.conn.lock().expect("db lock");
         conn.execute(
-            "INSERT INTO messages (id, channel_id, author_id, author_name, content, sent_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![id, channel_id, author.id, author.name, content, sent_at],
+            "INSERT INTO messages (id, channel_id, author_id, author_name, content, attachment, sent_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![id, channel_id, author.id, author.name, content, attachment, sent_at],
         )?;
         Ok(WireMessage {
             seq: conn.last_insert_rowid(),
@@ -107,6 +122,7 @@ impl Db {
             channel_id: channel_id.to_string(),
             author: author.clone(),
             content: content.to_string(),
+            attachment: attachment.map(|a| a.to_string()),
             sent_at,
         })
     }
@@ -114,7 +130,7 @@ impl Db {
     pub fn list(&self, channel_id: &str, since: i64) -> Result<Vec<WireMessage>, DbError> {
         let conn = self.conn.lock().expect("db lock");
         let mut stmt = conn.prepare(
-            "SELECT seq, id, channel_id, author_id, author_name, content, sent_at
+            "SELECT seq, id, channel_id, author_id, author_name, content, attachment, sent_at
              FROM messages WHERE channel_id = ?1 AND seq > ?2 ORDER BY seq",
         )?;
         let rows = stmt.query_map(params![channel_id, since], |row| {
@@ -124,7 +140,8 @@ impl Db {
                 channel_id: row.get(2)?,
                 author: Author { id: row.get(3)?, name: row.get(4)? },
                 content: row.get(5)?,
-                sent_at: row.get(6)?,
+                attachment: row.get(6)?,
+                sent_at: row.get(7)?,
             })
         })?;
         let mut out = Vec::new();
@@ -243,6 +260,62 @@ impl Db {
         Ok(ChannelRow { id, server_id: server_id.to_string(), name: name.to_string(), kind: kind.to_string() })
     }
 
+    // ------------------------------------------------------------ keys / dm
+    /// Simpan/ubah public key E2EE milik user.
+    pub fn set_key(&self, user_id: &str, public_key: &str) -> Result<(), DbError> {
+        let conn = self.conn.lock().expect("db lock");
+        conn.execute(
+            "INSERT INTO keys (user_id, public_key) VALUES (?1, ?2)
+             ON CONFLICT(user_id) DO UPDATE SET public_key = excluded.public_key",
+            params![user_id, public_key],
+        )?;
+        Ok(())
+    }
+
+    pub fn key_of(&self, user_id: &str) -> Result<Option<String>, DbError> {
+        let conn = self.conn.lock().expect("db lock");
+        Ok(conn
+            .query_row("SELECT public_key FROM keys WHERE user_id = ?1", params![user_id], |r| r.get(0))
+            .optional()?)
+    }
+
+    /// Channel DM antara dua user (dibuat sekali, id deterministik).
+    pub fn open_dm(&self, a: &str, b: &str) -> Result<String, DbError> {
+        let (low, high) = if a <= b { (a, b) } else { (b, a) };
+        let id = format!("dm-{low}-{high}");
+        let conn = self.conn.lock().expect("db lock");
+        conn.execute(
+            "INSERT OR IGNORE INTO dm (id, a, b) VALUES (?1, ?2, ?3)",
+            params![id, low, high],
+        )?;
+        conn.execute(
+            "INSERT OR IGNORE INTO channels (id, server_id, name, kind) VALUES (?1, 'dm', ?2, 'dm')",
+            params![id, high],
+        )?;
+        Ok(id)
+    }
+
+    /// Semua DM milik user: (channel_id, user lawan bicara).
+    pub fn dms_for(&self, user_id: &str) -> Result<Vec<(String, UserRow)>, DbError> {
+        let conn = self.conn.lock().expect("db lock");
+        let mut stmt = conn.prepare(
+            "SELECT dm.id, u.id, u.name, u.pass_hash FROM dm
+             JOIN users u ON u.id = CASE WHEN dm.a = ?1 THEN dm.b ELSE dm.a END
+             WHERE dm.a = ?1 OR dm.b = ?1 ORDER BY dm.rowid",
+        )?;
+        let rows = stmt.query_map(params![user_id], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                UserRow { id: r.get(1)?, name: r.get(2)?, pass_hash: r.get(3)? },
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
     // ---------------------------------------------------------------- files
     pub fn save_file(&self, name: &str, mime: &str, body: &[u8]) -> Result<(), DbError> {
         let conn = self.conn.lock().expect("db lock");
@@ -274,9 +347,9 @@ mod tests {
     #[test]
     fn insert_then_list_since() {
         let db = Db::open_memory().unwrap();
-        let first = db.insert("c-1", &author(), "satu", 1).unwrap();
-        let second = db.insert("c-1", &author(), "dua", 2).unwrap();
-        db.insert("c-2", &author(), "lain", 3).unwrap();
+        let first = db.insert("c-1", &author(), "satu", None, 1).unwrap();
+        let second = db.insert("c-1", &author(), "dua", None, 2).unwrap();
+        db.insert("c-2", &author(), "lain", None, 3).unwrap();
         assert_eq!(first.seq + 1, second.seq);
         assert_eq!(db.list("c-1", 0).unwrap().len(), 2);
         let tail = db.list("c-1", first.seq).unwrap();
@@ -299,6 +372,23 @@ mod tests {
         // general (dibuat otomatis) + off-topic
         assert_eq!(list[0].1.len(), 2);
         assert!(list[0].1.iter().any(|c| c.id == channel.id));
+    }
+
+    #[test]
+    fn dm_is_deterministic_and_lists_peer() {
+        let db = Db::open_memory().unwrap();
+        let a = db.create_user("alice", "h").unwrap();
+        let b = db.create_user("bob", "h").unwrap();
+        let one = db.open_dm(&a.id, &b.id).unwrap();
+        let two = db.open_dm(&b.id, &a.id).unwrap();
+        assert_eq!(one, two, "id DM harus sama dari kedua sisi");
+        let mine = db.dms_for(&a.id).unwrap();
+        assert_eq!(mine.len(), 1);
+        assert_eq!(mine[0].1.name, "bob");
+        assert_eq!(db.dms_for(&b.id).unwrap()[0].1.name, "alice");
+        db.set_key(&b.id, "ab").unwrap();
+        assert_eq!(db.key_of(&b.id).unwrap().unwrap(), "ab");
+        assert!(db.key_of(&a.id).unwrap().is_none());
     }
 
     #[test]

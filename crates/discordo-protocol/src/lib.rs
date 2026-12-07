@@ -55,6 +55,9 @@ pub struct WireMessage {
     pub channel_id: String,
     pub author: Author,
     pub content: String,
+    /// Path lampiran relatif server (`/files/x.png`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachment: Option<String>,
     pub sent_at: i64,
 }
 
@@ -107,6 +110,7 @@ mod tests {
             channel_id: "c-hq-general".into(),
             author: author(),
             content: "hai".into(),
+            attachment: None,
             sent_at: 1_700_000_000_000,
         };
         let res = Response::History { channel_id: "c-hq-general".into(), messages: vec![msg.clone()] };

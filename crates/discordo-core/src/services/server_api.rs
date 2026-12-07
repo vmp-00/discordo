@@ -50,6 +50,15 @@ pub struct ApiAuthor {
     pub name: String,
 }
 
+/// Satu percakapan DM; `id` dipakai sebagai `channel_id`.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ApiDm {
+    pub id: String,
+    pub peer: ApiAuthor,
+    #[serde(default)]
+    pub public_key: Option<String>,
+}
+
 #[derive(Deserialize)]
 struct AuthOk {
     token: String,
@@ -153,8 +162,13 @@ impl ServerApi {
         serde_json::from_str(&text).map_err(|e| DiscordoError::Parse(e.to_string()))
     }
 
-    pub async fn send_message(&self, channel_id: &str, content: &str) -> Result<ApiMessage> {
-        let body = serde_json::json!({ "content": content });
+    pub async fn send_message(
+        &self,
+        channel_id: &str,
+        content: &str,
+        attachment: Option<&str>,
+    ) -> Result<ApiMessage> {
+        let body = serde_json::json!({ "content": content, "attachment": attachment });
         let text = http_post(
             &self.url(&format!("/channels/{channel_id}/messages")),
             self.token.as_deref(),
@@ -198,6 +212,97 @@ impl ServerApi {
             .cloned()
             .unwrap_or_else(|| serde_json::json!([]));
         serde_json::from_value(list).map_err(|e| DiscordoError::Parse(e.to_string()))
+    }
+
+    /// Publikasikan public key E2EE user yang login (64 hex).
+    pub async fn publish_key(&self, public_key: &str) -> Result<()> {
+        let body = serde_json::json!({ "public_key": public_key });
+        http_post(&self.url("/keys"), self.token.as_deref(), &body).await?;
+        Ok(())
+    }
+
+    /// Public key lawan bicara (hex).
+    pub async fn user_key(&self, username: &str) -> Result<String> {
+        let text = http_get(
+            &self.url(&format!("/users/{username}/key")),
+            self.token.as_deref(),
+        )
+        .await?;
+        let value: serde_json::Value =
+            serde_json::from_str(&text).map_err(|e| DiscordoError::Parse(e.to_string()))?;
+        value
+            .get("public_key")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .ok_or_else(|| DiscordoError::Parse("public_key kosong".into()))
+    }
+
+    /// Buka (atau ambil) DM dengan user lain.
+    pub async fn open_dm(&self, username: &str) -> Result<ApiDm> {
+        let body = serde_json::json!({ "username": username });
+        let text = http_post(&self.url("/dm"), self.token.as_deref(), &body).await?;
+        serde_json::from_str(&text).map_err(|e| DiscordoError::Parse(e.to_string()))
+    }
+
+    /// Daftar DM milik user yang login.
+    pub async fn dms(&self) -> Result<Vec<ApiDm>> {
+        let text = http_get(&self.url("/dm"), self.token.as_deref()).await?;
+        serde_json::from_str(&text).map_err(|e| DiscordoError::Parse(e.to_string()))
+    }
+
+    /// Aliran pesan real-time lewat `GET /ws` (JSON line-delimited).
+    ///
+    /// Memanggil `on_message` untuk tiap `Event::Message`; kembali saat socket
+    /// tertutup. Versi protokol di-hardcode 1 (server menolak versi lain).
+    #[cfg(all(feature = "native-net", not(target_arch = "wasm32")))]
+    pub async fn subscribe<F>(&self, author: ApiAuthor, mut on_message: F) -> Result<()>
+    where
+        F: FnMut(ApiMessage),
+    {
+        use futures_util::{SinkExt, StreamExt};
+        use tokio_tungstenite::tungstenite::Message as WsFrame;
+
+        let ws_base = self
+            .base
+            .replacen("http://", "ws://", 1)
+            .replacen("https://", "wss://", 1);
+        let (mut socket, _) = tokio_tungstenite::connect_async(format!("{ws_base}/ws"))
+            .await
+            .map_err(|e| DiscordoError::Transport(e.to_string()))?;
+        let hello = serde_json::json!({ "t": "hello", "version": 1, "author": author });
+        socket
+            .send(WsFrame::Text(hello.to_string().into()))
+            .await
+            .map_err(|e| DiscordoError::Transport(e.to_string()))?;
+
+        while let Some(frame) = socket.next().await {
+            let text = match frame.map_err(|e| DiscordoError::Transport(e.to_string()))? {
+                WsFrame::Text(t) => t.to_string(),
+                WsFrame::Close(_) => break,
+                _ => continue,
+            };
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+                continue;
+            };
+            if value.get("t").and_then(|t| t.as_str()) != Some("message") {
+                continue;
+            }
+            if let Some(msg) = value.get("message") {
+                if let Ok(msg) = serde_json::from_value::<ApiMessage>(msg.clone()) {
+                    on_message(msg);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Web/WASM belum punya klien WS: desktop-web tetap memakai polling.
+    #[cfg(not(all(feature = "native-net", not(target_arch = "wasm32"))))]
+    pub async fn subscribe<F>(&self, _author: ApiAuthor, _on_message: F) -> Result<()>
+    where
+        F: FnMut(ApiMessage),
+    {
+        Err(DiscordoError::TransportDisabled)
     }
 
     /// Simpan token hasil login untuk panggilan berikutnya.

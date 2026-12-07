@@ -14,7 +14,7 @@ fn author() -> Author {
 #[tokio::test]
 async fn history_over_ticket_without_server() {
     let state = AppState::new(Db::open_memory().unwrap(), None);
-    state.store("c-p2p", &author(), "halo lewat quic").unwrap();
+    state.store("c-p2p", &author(), "halo lewat quic", None).unwrap();
 
     let server_ep = p2p::bind().await.expect("bind server");
     let ticket = p2p::ticket(&server_ep);

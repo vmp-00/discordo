@@ -70,7 +70,22 @@ pub fn ChatArea() -> Element {
         .map(|c| c.name.clone())
         .unwrap_or_else(|| "general".to_string());
     let topic = channel.as_ref().and_then(|c| c.topic.clone()).unwrap_or_default();
-    let kind = channel.as_ref().map(|c| c.kind.clone()).unwrap_or(ChannelKind::Text);
+    let mut kind = channel.as_ref().map(|c| c.kind.clone()).unwrap_or(ChannelKind::Text);
+    // DM: judul = nama peer, bukan nama channel.
+    let dm_id = ACTIVE_DM();
+    let dm_peer = dm_id
+        .as_ref()
+        .and_then(|id| conn::DMS().into_iter().find(|d| &d.id == id));
+    let name = match &dm_peer {
+        Some(dm) => dm.peer.name.clone(),
+        None => name,
+    };
+    if dm_peer.is_some() {
+        kind = ChannelKind::Text;
+    }
+    let e2ee = dm_peer.as_ref().map(|d| d.public_key.is_some()).unwrap_or(false);
+    // Kunci peer DM yang sudah dimuat di memori: prasyarat enkripsi nyata.
+    let can_seal = dm_id.as_deref().and_then(conn::peer_key).is_some();
 
     let onsend = EventHandler::new(move |(text, attachment): (String, Option<String>)| {
         let ch = ACTIVE_CHANNEL();
@@ -120,18 +135,27 @@ pub fn ChatArea() -> Element {
                     onclick: move |_| set_sig(&DRAWER_LEFT,  true),
                     Icon { name: "menu".to_string(), size: 20 }
                 }
-                Icon { name: if kind == ChannelKind::Voice { "volume".to_string() } else { "hash".to_string() }, size: 20, color: accent.clone() }
+                Icon {
+                    name: if dm_peer.is_some() { "message".to_string() } else if kind == ChannelKind::Voice { "volume".to_string() } else { "hash".to_string() },
+                    size: 20,
+                    color: accent.clone(),
+                }
                 div { class: "min-w-0 flex-1",
                     div { class: "font-semibold text-[15px] truncate", "{name}" }
                     if !topic.is_empty() {
                         div { class: "text-[11px] truncate hidden sm:block", style: "color: var(--muted);", "{topic}" }
                     }
                 }
+                if dm_peer.is_some() {
                 button {
                     class: "flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[12px] transition-colors",
-                    style: "background: rgba(34,197,94,.10); border: 1px solid rgba(34,197,94,.28); color: #4ADE80;",
-                    title: "End-to-End Encrypted · klik untuk salin public key",
-                    aria_label: "End-to-End Encrypted",
+                    style: if e2ee {
+                        "background: rgba(34,197,94,.10); border: 1px solid rgba(34,197,94,.28); color: #4ADE80;"
+                    } else {
+                        "background: rgba(250,204,21,.10); border: 1px solid rgba(250,204,21,.28); color: #FACC15;"
+                    },
+                    title: if e2ee { "DM terenkripsi ujung-ke-ujung (X25519 + ChaCha20-Poly1305) · klik untuk salin public key" } else { "Peer belum punya public key: DM belum terenkripsi" },
+                    aria_label: "Status enkripsi DM",
                     onclick: move |_| {
                         let key = conn::public_key_hex();
                         spawn(async move {
@@ -144,7 +168,8 @@ pub fn ChatArea() -> Element {
                         });
                     },
                     Icon { name: "lock".to_string(), size: 13 }
-                    "E2EE"
+                    if e2ee && can_seal { "E2EE" } else { "Tanpa E2EE" }
+                }
                 }
                 button {
                     class: "hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[12px] transition-colors",

@@ -90,7 +90,7 @@ impl ProtocolHandler for SyncHandler {
                 },
                 Ok(Request::Send { channel_id, content }) => {
                     let who = discordo_protocol::Author { id: "u-p2p".into(), name: "Peer".into() };
-                    match self.state.store(&channel_id, &who, &content) {
+                    match self.state.store(&channel_id, &who, &content, None) {
                         Ok(message) => Event::Message { message },
                         Err(e) => Event::Error { code: "store".into(), message: e.to_string() },
                     }
