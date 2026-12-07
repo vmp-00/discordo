@@ -32,7 +32,22 @@ pub struct ApiServer {
     pub channels: Vec<ApiChannel>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+/// Kredensial voice dari server (URL + token LiveKit).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ApiVoice {
+    pub url: String,
+    pub token: String,
+}
+
+/// Anggota server + role (`owner`/`admin`/`member`).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ApiMember {
+    pub id: String,
+    pub name: String,
+    pub role: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ApiMessage {
     pub id: String,
     pub channel_id: String,
@@ -42,6 +57,11 @@ pub struct ApiMessage {
     pub attachment: Option<String>,
     #[serde(default)]
     pub sent_at: i64,
+}
+
+#[derive(Deserialize)]
+struct PostedMessage {
+    message: ApiMessage,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -196,7 +216,10 @@ impl ServerApi {
             &body,
         )
         .await?;
-        serde_json::from_str(&text).map_err(|e| DiscordoError::Parse(e.to_string()))
+        // Server membalas `{"message": {...}}`.
+        let posted: PostedMessage =
+            serde_json::from_str(&text).map_err(|e| DiscordoError::Parse(e.to_string()))?;
+        Ok(posted.message)
     }
 
     /// Upload mentah (server juga menerima multipart dari klien lain).
@@ -363,6 +386,47 @@ impl ServerApi {
     pub async fn presence(&self) -> Result<Vec<ApiAuthor>> {
         let text = http_get(&self.url("/presence"), self.token.as_deref()).await?;
         serde_json::from_str(&text).map_err(|e| DiscordoError::Parse(e.to_string()))
+    }
+
+    /// Kredensial voice untuk channel (server harus punya LiveKit).
+    pub async fn voice_token(&self, channel_id: &str) -> Result<ApiVoice> {
+        let text = http_get(
+            &self.url(&format!("/voice/token?channel={}", urlencode(channel_id))),
+            self.token.as_deref(),
+        )
+        .await?;
+        serde_json::from_str(&text).map_err(|e| DiscordoError::Parse(e.to_string()))
+    }
+
+    /// Anggota server + role.
+    pub async fn members(&self, server_id: &str) -> Result<Vec<ApiMember>> {
+        let text = http_get(
+            &self.url(&format!("/servers/{server_id}/members")),
+            self.token.as_deref(),
+        )
+        .await?;
+        serde_json::from_str(&text).map_err(|e| DiscordoError::Parse(e.to_string()))
+    }
+
+    /// Tambah/ubah anggota (role admin hanya boleh oleh owner).
+    pub async fn add_member(&self, server_id: &str, username: &str, role: &str) -> Result<ApiMember> {
+        let text = http_post(
+            &self.url(&format!("/servers/{server_id}/members")),
+            self.token.as_deref(),
+            &serde_json::json!({ "username": username, "role": role }),
+        )
+        .await?;
+        serde_json::from_str(&text).map_err(|e| DiscordoError::Parse(e.to_string()))
+    }
+
+    /// Keluarkan anggota.
+    pub async fn remove_member(&self, server_id: &str, username: &str) -> Result<()> {
+        http_delete(
+            &self.url(&format!("/servers/{server_id}/members/{username}")),
+            self.token.as_deref(),
+        )
+        .await
+        .map(|_| ())
     }
 
     /// Pin/lepas pin pesan di channel.

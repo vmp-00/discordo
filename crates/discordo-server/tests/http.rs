@@ -142,6 +142,41 @@ async fn presence_clears_after_socket_closes() {
 }
 
 #[tokio::test]
+async fn voice_token_needs_livekit_config() {
+    let addr = start(None).await;
+    let client = reqwest::Client::new();
+    let auth: serde_json::Value = client
+        .post(format!("http://{addr}/auth/register"))
+        .json(&serde_json::json!({ "username": "dave", "password": "rahasia123" }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let token = auth["token"].as_str().unwrap().to_string();
+
+    let anon = client
+        .get(format!("http://{addr}/voice/token?channel=c-1"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(anon.status(), 401);
+
+    // Tanpa env DISCORDO_LIVEKIT_* server menjawab 503, bukan URL palsu.
+    std::env::remove_var("DISCORDO_LIVEKIT_URL");
+    std::env::remove_var("DISCORDO_LIVEKIT_KEY");
+    std::env::remove_var("DISCORDO_LIVEKIT_SECRET");
+    let no_config = client
+        .get(format!("http://{addr}/voice/token?channel=c-1"))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(no_config.status(), 503);
+}
+
+#[tokio::test]
 async fn pins_and_delete_flow() {
     let addr = start(None).await;
     let client = reqwest::Client::new();

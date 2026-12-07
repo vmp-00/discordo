@@ -84,6 +84,12 @@ impl Db {
                  name      TEXT NOT NULL,
                  kind      TEXT NOT NULL
              );
+             CREATE TABLE IF NOT EXISTS members (
+                 server_id TEXT NOT NULL,
+                 user_id   TEXT NOT NULL,
+                 role      TEXT NOT NULL,
+                 PRIMARY KEY (server_id, user_id)
+             );
              CREATE TABLE IF NOT EXISTS files (
                  name TEXT PRIMARY KEY,
                  mime TEXT NOT NULL,
@@ -197,12 +203,24 @@ impl Db {
         Ok(out)
     }
 
-    /// Hapus pesan; hanya penulisnya sendiri. `false` kalau bukan miliknya.
-    pub fn delete_message(&self, channel_id: &str, message_id: &str, author_id: &str) -> Result<bool, DbError> {
+    /// Penulis pesan (`None` kalau pesan tak ada).
+    pub fn message_author(&self, channel_id: &str, message_id: &str) -> Result<Option<String>, DbError> {
+        let conn = self.conn.lock().expect("db lock");
+        Ok(conn
+            .query_row(
+                "SELECT author_id FROM messages WHERE channel_id = ?1 AND id = ?2",
+                params![channel_id, message_id],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Hapus pesan apa pun (izin dicek pemanggil). `false` kalau tak ada.
+    pub fn delete_message(&self, channel_id: &str, message_id: &str) -> Result<bool, DbError> {
         let conn = self.conn.lock().expect("db lock");
         let removed = conn.execute(
-            "DELETE FROM messages WHERE channel_id = ?1 AND id = ?2 AND author_id = ?3",
-            params![channel_id, message_id, author_id],
+            "DELETE FROM messages WHERE channel_id = ?1 AND id = ?2",
+            params![channel_id, message_id],
         )?;
         if removed > 0 {
             let _ = conn.execute(
@@ -298,6 +316,10 @@ impl Db {
                 "INSERT INTO channels (id, server_id, name, kind) VALUES (?1, ?2, 'general', 'text')",
                 params![format!("{id}-general"), id],
             )?;
+            conn.execute(
+                "INSERT INTO members (server_id, user_id, role) VALUES (?1, ?2, 'owner')",
+                params![id, owner],
+            )?;
         }
         Ok(ServerRow { id, name: name.to_string() })
     }
@@ -307,7 +329,11 @@ impl Db {
         let conn = self.conn.lock().expect("db lock");
         let mut servers = Vec::new();
         {
-            let mut stmt = conn.prepare("SELECT id, name FROM servers WHERE owner = ?1 ORDER BY rowid")?;
+            let mut stmt = conn.prepare(
+                "SELECT DISTINCT s.id, s.name FROM servers s
+                 LEFT JOIN members m ON m.server_id = s.id AND m.user_id = ?1
+                 WHERE s.owner = ?1 OR m.user_id IS NOT NULL ORDER BY s.rowid",
+            )?;
             let rows = stmt.query_map(params![owner], |r| {
                 Ok(ServerRow { id: r.get(0)?, name: r.get(1)? })
             })?;
@@ -335,6 +361,70 @@ impl Db {
             out.push((server, channels));
         }
         Ok(out)
+    }
+
+    /// Role user di server (`owner`/`admin`/`member`), `None` kalau bukan anggota.
+    pub fn member_role(&self, server_id: &str, user_id: &str) -> Result<Option<String>, DbError> {
+        let conn = self.conn.lock().expect("db lock");
+        Ok(conn
+            .query_row(
+                "SELECT role FROM members WHERE server_id = ?1 AND user_id = ?2",
+                params![server_id, user_id],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Tambah/ubah anggota (role dianggap valid oleh pemanggil).
+    pub fn add_member(&self, server_id: &str, user_id: &str, role: &str) -> Result<(), DbError> {
+        let conn = self.conn.lock().expect("db lock");
+        conn.execute(
+            "INSERT INTO members (server_id, user_id, role) VALUES (?1, ?2, ?3)
+             ON CONFLICT(server_id, user_id) DO UPDATE SET role = excluded.role",
+            params![server_id, user_id, role],
+        )?;
+        Ok(())
+    }
+
+    /// Buang anggota; `false` kalau bukan anggota.
+    pub fn remove_member(&self, server_id: &str, user_id: &str) -> Result<bool, DbError> {
+        let conn = self.conn.lock().expect("db lock");
+        let removed = conn.execute(
+            "DELETE FROM members WHERE server_id = ?1 AND user_id = ?2 AND role != 'owner'",
+            params![server_id, user_id],
+        )?;
+        Ok(removed > 0)
+    }
+
+    /// Daftar anggota: (user_id, nama, role).
+    pub fn members(&self, server_id: &str) -> Result<Vec<(String, String, String)>, DbError> {
+        let conn = self.conn.lock().expect("db lock");
+        let mut stmt = conn.prepare(
+            "SELECT m.user_id, u.name, m.role FROM members m
+             JOIN users u ON u.id = m.user_id
+             WHERE m.server_id = ?1
+             ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, u.name",
+        )?;
+        let rows = stmt.query_map(params![server_id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    /// Server pemilik channel (None untuk channel DM / tak dikenal).
+    pub fn channel_server(&self, channel_id: &str) -> Result<Option<String>, DbError> {
+        let conn = self.conn.lock().expect("db lock");
+        Ok(conn
+            .query_row(
+                "SELECT server_id FROM channels WHERE id = ?1",
+                params![channel_id],
+                |row| row.get(0),
+            )
+            .optional()?)
     }
 
     pub fn create_channel(&self, server_id: &str, name: &str, kind: &str) -> Result<ChannelRow, DbError> {

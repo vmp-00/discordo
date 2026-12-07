@@ -274,13 +274,33 @@ fn ChannelRow(id: String, name: String, kind: ChannelKind, unread: u32, active: 
             onmouseleave: move |_| hover.set(false),
             onclick: move |_| {
                 if kind == ChannelKind::Voice {
-                    // Token voice asli datang dari backend; Guest Demo memakai placeholder.
-                    match bridge::client().join_voice("wss://guest.invalid/voice", "guest-demo") {
-                        Ok(()) => {
-                            set_sig(&VOICE_JOINED,  true);
-                            toast(format!("Bergabung ke {name}"));
+                    if conn::is_server_mode() {
+                        let (cid, label) = (id.clone(), name.clone());
+                        spawn(async move {
+                            let Ok(api) = conn::api() else {
+                                toast("Server belum terhubung");
+                                return;
+                            };
+                            match api.voice_token(&cid).await {
+                                Ok(voice) => match bridge::client().join_voice(&voice.url, &voice.token) {
+                                    Ok(()) => {
+                                        set_sig(&VOICE_JOINED,  true);
+                                        toast(format!("Bergabung ke {label}"));
+                                    }
+                                    Err(e) => toast(e.to_string()),
+                                },
+                                Err(e) => toast(format!("Voice: {e}")),
+                            }
+                        });
+                    } else {
+                        // Guest Demo: tidak ada server, transport disimulasikan.
+                        match bridge::client().join_voice("local://guest", "guest-demo") {
+                            Ok(()) => {
+                                set_sig(&VOICE_JOINED,  true);
+                                toast(format!("Bergabung ke {name} (demo)"));
+                            }
+                            Err(e) => toast(e.to_string()),
                         }
-                        Err(e) => toast(e.to_string()),
                     }
                 } else {
                     set_sig(&ACTIVE_CHANNEL,  id.clone());

@@ -41,7 +41,18 @@ pub fn ticket(endpoint: &Endpoint) -> String {
         .find(|s| s.is_ipv4())
         .unwrap_or_else(|| SocketAddr::from((Ipv4Addr::LOCALHOST, 0)));
     let ip = if sock.ip().is_unspecified() { IpAddr::V4(Ipv4Addr::LOCALHOST) } else { sock.ip() };
-    format!("{}@{}", endpoint.id(), SocketAddr::new(ip, sock.port()))
+    ticket_with(endpoint, ip)
+}
+
+/// Ticket dengan IP tertentu (mis. IP LAN mesin ini, untuk diakses mesin lain).
+pub fn ticket_with(endpoint: &Endpoint, ip: IpAddr) -> String {
+    let port = endpoint
+        .bound_sockets()
+        .into_iter()
+        .find(|s| s.is_ipv4())
+        .map(|s| s.port())
+        .unwrap_or(0);
+    format!("{}@{}", endpoint.id(), SocketAddr::new(ip, port))
 }
 
 fn parse_ticket(ticket: &str) -> Result<EndpointAddr, Box<dyn std::error::Error>> {

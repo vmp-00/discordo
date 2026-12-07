@@ -7,6 +7,7 @@
 
 pub mod auth;
 pub mod db;
+mod livekit;
 
 #[cfg(feature = "p2p")]
 pub mod p2p;
@@ -114,6 +115,8 @@ pub enum ServerError {
     NotFound,
     #[error("tidak diizinkan")]
     Forbidden,
+    #[error("{0}")]
+    Unavailable(&'static str),
     #[error("tidak ada peer P2P aktif")]
     NoP2p,
     #[error("peer: {0}")]
@@ -128,6 +131,7 @@ impl IntoResponse for ServerError {
             ServerError::Conflict(_) => StatusCode::CONFLICT,
             ServerError::NotFound => StatusCode::NOT_FOUND,
             ServerError::Forbidden => StatusCode::FORBIDDEN,
+            ServerError::Unavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
             ServerError::NoP2p => StatusCode::SERVICE_UNAVAILABLE,
             ServerError::Peer(_) => StatusCode::BAD_GATEWAY,
             ServerError::Db(_) => StatusCode::INTERNAL_SERVER_ERROR,
@@ -142,7 +146,9 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/register", post(register))
         .route("/auth/login", post(login))
         .route("/servers", get(list_servers).post(create_server))
-        .route("/servers/{server_id}/channels", post(create_channel))
+        .route("/servers/{id}/channels", post(create_channel))
+        .route("/servers/{id}/members", get(list_members).post(add_member))
+        .route("/servers/{id}/members/{username}", delete(remove_member))
         .route("/upload", post(upload))
         .route("/files/{name}", get(serve_file))
         .route("/channels/{channel_id}/messages", get(list_messages).post(post_message))
@@ -154,6 +160,7 @@ pub fn router(state: AppState) -> Router {
         .route("/channels/{channel_id}/pins/{message_id}", post(toggle_pin))
         .route("/channels/{channel_id}/messages/{message_id}", delete(delete_message))
         .route("/presence", get(presence))
+        .route("/voice/token", get(voice_token))
         .route("/search", get(search_messages))
         .route("/ws", get(ws_upgrade));
 
@@ -333,13 +340,137 @@ async fn create_server(
     }
 }
 
+/// Role user di server pemilik channel. `Some("owner")` saat auth dimatikan.
+fn channel_role(
+    state: &AppState,
+    headers: &HeaderMap,
+    channel_id: &str,
+) -> Result<Option<String>, ServerError> {
+    let Some(user) = session_user(state, headers)? else {
+        return Ok(Some("owner".to_string()));
+    };
+    match state.db.channel_server(channel_id)? {
+        // DM / channel lama: cukup login.
+        None => Ok(Some("member".to_string())),
+        Some(server_id) => Ok(state.db.member_role(&server_id, &user.id)?),
+    }
+}
+
+fn is_admin(role: &str) -> bool {
+    role == "owner" || role == "admin"
+}
+
+#[derive(Debug, Serialize)]
+struct MemberOut {
+    id: String,
+    name: String,
+    role: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct MemberBody {
+    username: String,
+    role: Option<String>,
+}
+
+/// `GET /servers/{id}/members` daftar anggota + role.
+async fn list_members(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(server_id): Path<String>,
+) -> Result<Json<Vec<MemberOut>>, ServerError> {
+    let Some(user) = session_user(&state, &headers)? else {
+        return Ok(Json(Vec::new()));
+    };
+    if state.db.member_role(&server_id, &user.id)?.is_none() {
+        return Err(ServerError::Forbidden);
+    }
+    let list = state
+        .db
+        .members(&server_id)?
+        .into_iter()
+        .map(|(id, name, role)| MemberOut { id, name, role })
+        .collect();
+    Ok(Json(list))
+}
+
+/// `POST /servers/{id}/members` tambah anggota (`role` admin butuh owner).
+async fn add_member(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(server_id): Path<String>,
+    Json(body): Json<MemberBody>,
+) -> Result<(StatusCode, Json<MemberOut>), ServerError> {
+    let Some(user) = session_user(&state, &headers)? else {
+        return Err(ServerError::Unauthorized);
+    };
+    let actor = state.db.member_role(&server_id, &user.id)?.unwrap_or_default();
+    if !is_admin(&actor) {
+        return Err(ServerError::Forbidden);
+    }
+    let role = body.role.unwrap_or_else(|| "member".to_string());
+    if role != "member" && role != "admin" {
+        return Err(ServerError::BadRequest("role harus member atau admin"));
+    }
+    if role == "admin" && actor != "owner" {
+        return Err(ServerError::Forbidden);
+    }
+    let target = state
+        .db
+        .user_by_name(body.username.trim())?
+        .ok_or(ServerError::NotFound)?;
+    state.db.add_member(&server_id, &target.id, &role)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(MemberOut { id: target.id, name: target.name, role }),
+    ))
+}
+
+/// `DELETE /servers/{id}/members/{username}` keluarkan anggota.
+async fn remove_member(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((server_id, username)): Path<(String, String)>,
+) -> Result<StatusCode, ServerError> {
+    let Some(user) = session_user(&state, &headers)? else {
+        return Err(ServerError::Unauthorized);
+    };
+    let actor = state.db.member_role(&server_id, &user.id)?.unwrap_or_default();
+    if !is_admin(&actor) {
+        return Err(ServerError::Forbidden);
+    }
+    let target = state
+        .db
+        .user_by_name(username.trim())?
+        .ok_or(ServerError::NotFound)?;
+    if target.id == user.id {
+        return Err(ServerError::BadRequest("tidak bisa mengeluarkan diri sendiri"));
+    }
+    let target_role = state.db.member_role(&server_id, &target.id)?;
+    match target_role.as_deref() {
+        Some("owner") => Err(ServerError::Forbidden),
+        Some("admin") if actor != "owner" => Err(ServerError::Forbidden),
+        Some(_) => {
+            state.db.remove_member(&server_id, &target.id)?;
+            Ok(StatusCode::NO_CONTENT)
+        }
+        None => Err(ServerError::NotFound),
+    }
+}
+
 async fn create_channel(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(server_id): Path<String>,
     Json(body): Json<NameBody>,
 ) -> Result<(StatusCode, Json<ChannelOut>), ServerError> {
-    session_user(&state, &headers)?;
+    let role = match session_user(&state, &headers)? {
+        Some(user) => state.db.member_role(&server_id, &user.id)?.unwrap_or_default(),
+        None => "owner".to_string(),
+    };
+    if !is_admin(&role) {
+        return Err(ServerError::Forbidden);
+    }
     let name = body.name.trim();
     if name.is_empty() || name.len() > 64 {
         return Err(ServerError::BadRequest("nama channel 1-64 karakter"));
@@ -635,6 +766,9 @@ async fn toggle_pin(
     body: Option<Json<serde_json::Value>>,
 ) -> Result<StatusCode, ServerError> {
     authorized(&state, &headers)?;
+    if channel_role(&state, &headers, &channel_id)?.is_none() {
+        return Err(ServerError::Forbidden);
+    }
     let pinned = body
         .and_then(|Json(value)| value.get("pinned").and_then(|v| v.as_bool()))
         .unwrap_or(true);
@@ -654,11 +788,48 @@ async fn delete_message(
     let Some(user) = session_user(&state, &headers)? else {
         return Err(ServerError::Unauthorized);
     };
-    if state.db.delete_message(&channel_id, &message_id, &user.id)? {
+    let author = state
+        .db
+        .message_author(&channel_id, &message_id)?
+        .ok_or(ServerError::NotFound)?;
+    if author != user.id {
+        let role = channel_role(&state, &headers, &channel_id)?.unwrap_or_default();
+        if !is_admin(&role) {
+            return Err(ServerError::Forbidden);
+        }
+    }
+    if state.db.delete_message(&channel_id, &message_id)? {
         Ok(StatusCode::NO_CONTENT)
     } else {
-        Err(ServerError::Forbidden)
+        Err(ServerError::NotFound)
     }
+}
+
+#[derive(serde::Deserialize)]
+struct VoiceQuery {
+    channel: String,
+}
+
+/// `GET /voice/token?channel=` kredensial LiveKit; 503 kalau belum disetel.
+async fn voice_token(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<VoiceQuery>,
+) -> Result<Json<serde_json::Value>, ServerError> {
+    let Some(user) = session_user(&state, &headers)? else {
+        return Err(ServerError::Unauthorized);
+    };
+    let room = query.channel.trim();
+    if room.is_empty() {
+        return Err(ServerError::BadRequest("channel wajib diisi"));
+    }
+    let Some(livekit) = livekit::LiveKit::from_env() else {
+        return Err(ServerError::Unavailable(
+            "voice belum dikonfigurasi di server (DISCORDO_LIVEKIT_*)",
+        ));
+    };
+    let token = livekit.token(room, &user.name, 3600)?;
+    Ok(Json(serde_json::json!({ "url": livekit.url, "token": token })))
 }
 
 /// `GET /presence` daftar user dengan socket WS terbuka.
