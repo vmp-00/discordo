@@ -66,6 +66,14 @@ Build rilis:
 dx bundle --platform desktop --release   # MSI + NSIS installer di target/dx/discordo/bundle/windows/bundle/
 ```
 
+Deploy demo web (GitHub Pages, branch `gh-pages`):
+
+```bash
+dx build --platform web --release
+# salin target/dx/discordo/release/web/public, ubah "/./assets/" -> "./assets/" di index.html,
+# lalu push isi folder itu ke branch gh-pages
+```
+
 Catatan: `assets/styles.css` di-inline ke biner lewat `include_str!`, jadi file CSS tidak perlu ikut di installer. Jalankan `npm run css` sebelum build setiap kali `tailwind.css` berubah.
 
 Android (JDK 17, Android SDK + NDK 26, `rustup target add aarch64-linux-android`):
