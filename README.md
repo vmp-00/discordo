@@ -45,6 +45,18 @@ curl -fsSL https://raw.githubusercontent.com/vmp-00/discordo/main/install.sh | s
 
 Linux dan macOS belum punya biner desktop di rilis: build sendiri, lihat [CONTRIBUTING.md](CONTRIBUTING.md).
 
+### Android
+
+Tidak ada `curl | sh` untuk Android: tidak ada shell dan biner tidak bisa ditaruh di sistem. Pilih salah satu:
+
+- **Di HP** · unduh `app-debug.apk` dari [rilis](https://github.com/vmp-00/discordo/releases/latest), ketuk, izinkan "Instal dari sumber tidak dikenal".
+- **Dari PC lewat ADB** · HP tersambung USB dengan USB debugging aktif:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/vmp-00/discordo/main/install.sh | sh -s app-debug.apk
+adb install -r ~/.local/bin/app-debug.apk
+```
+
 ## Fitur
 
 - **Guest Demo** · 3 server contoh, channel teks dan voice, Markdown, reaction, thread; bot membalas 1,5 detik. Tanpa backend.
