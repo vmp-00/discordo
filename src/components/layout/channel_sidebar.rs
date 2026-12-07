@@ -1,0 +1,217 @@
+use dioxus::prelude::*;
+
+use crate::components::{Avatar, Icon};
+use crate::models::ChannelKind;
+use crate::state::app_state::*;
+use crate::state::mock_data;
+
+#[component]
+pub fn ChannelSidebar() -> Element {
+    let server_idx = ACTIVE_SERVER();
+    let servers = mock_data::servers();
+    let server = servers.get(server_idx).cloned();
+    let active_channel = ACTIVE_CHANNEL();
+    let mut collapsed = use_signal(Vec::<String>::new);
+    let me = mock_data::demo_user();
+    let members = mock_data::members(&server.clone().map(|s| s.id).unwrap_or_default());
+    let online = members.iter().filter(|m| m.status != crate::models::Presence::Offline).count();
+
+    let Some(server) = server else {
+        return rsx! { div { "Server tidak ditemukan" } };
+    };
+
+    let cats = mock_data::categories(&server.id);
+    let chans = mock_data::channels(&server.id);
+
+    rsx! {
+        div {
+            class: "flex flex-col h-full w-full",
+            style: "background: var(--panel); border-right: 1px solid rgba(255,255,255,.06);",
+
+            // header
+            button {
+                class: "h-14 px-4 flex items-center justify-between text-left shrink-0 transition-colors hover:bg-white/[0.03]",
+                style: "border-bottom: 1px solid rgba(255,255,255,.06); color: var(--fg);",
+                onclick: move |_| set_sig(&CREATE_SERVER_OPEN,  true),
+                div { class: "min-w-0",
+                    div { class: "font-semibold text-[15px] truncate", "{server.name}" }
+                    div { class: "text-[11px] truncate", style: "color: var(--muted);", "{online} online" }
+                }
+                Icon { name: "chevron-down".to_string(), size: 16 }
+            }
+
+            // channels
+            div { class: "flex-1 overflow-y-auto py-2",
+                for cat in cats.iter() {
+                    {
+                        let cat_id = cat.id.clone();
+                        let is_collapsed = collapsed.read().contains(&cat_id);
+                        let in_cat: Vec<_> = chans.iter().filter(|c| c.category_id.as_deref() == Some(cat.id.as_str())).cloned().collect();
+                        rsx! {
+                            div { key: "{cat.id}",
+                                button {
+                                    class: "w-full px-3 py-1 flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider transition-colors hover:text-zinc-200",
+                                    style: "color: var(--muted);",
+                                    onclick: move |_| {
+                                        let mut list = collapsed.write();
+                                        if let Some(pos) = list.iter().position(|c| c == &cat_id) {
+                                            list.remove(pos);
+                                        } else {
+                                            list.push(cat_id.clone());
+                                        }
+                                    },
+                                    Icon { name: if is_collapsed { "chevron-right".to_string() } else { "chevron-down".to_string() }, size: 12 }
+                                    "{cat.name}"
+                                }
+                                if !is_collapsed {
+                                    for ch in in_cat.iter() {
+                                        ChannelRow {
+                                            key: "{ch.id}",
+                                            id: ch.id.clone(),
+                                            name: ch.name.clone(),
+                                            kind: ch.kind.clone(),
+                                            unread: ch.unread,
+                                            active: ch.id == active_channel,
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // connected voice card
+            if VOICE_JOINED() {
+                div {
+                    class: "mx-2 mb-1 p-2.5 rounded-xl rise",
+                    style: "background: var(--card); border: 1px solid rgba(255,255,255,.07); box-shadow: inset 0 1px 0 0 rgba(255,255,255,.06);",
+                    div { class: "flex items-center justify-between gap-2",
+                        div { class: "min-w-0",
+                            div { class: "flex items-center gap-1.5",
+                                span { class: "w-1.5 h-1.5 rounded-full", style: "background: #22C55E;" }
+                                span { class: "text-[11px] font-semibold tracking-wide", style: "color: #4ade80;", "Voice terhubung" }
+                            }
+                            div { class: "text-[12px] truncate mt-0.5", style: "color: var(--fg);", "General Voice" }
+                        }
+                        div { class: "flex items-end gap-[2px] h-4",
+                            span { class: "eq-bar w-[3px] h-full rounded-sm", style: "background: #22C55E;" }
+                            span { class: "eq-bar w-[3px] h-full rounded-sm", style: "background: #22C55E;" }
+                            span { class: "eq-bar w-[3px] h-full rounded-sm", style: "background: #22C55E;" }
+                            span { class: "eq-bar w-[3px] h-full rounded-sm", style: "background: #22C55E;" }
+                        }
+                    }
+                    button {
+                        class: "mt-2 w-full py-1 rounded-lg text-[11px] font-medium transition-all active:scale-95",
+                        style: "background: rgba(244,63,94,.12); color: #fb7185; border: 1px solid rgba(244,63,94,.25);",
+                        onclick: move |_| { set_sig(&VOICE_JOINED,  false); toast("Keluar dari voice"); },
+                        "Putuskan"
+                    }
+                }
+            }
+
+            // floating user dock
+            div {
+                class: "m-2 p-2 rounded-xl flex items-center gap-2 backdrop-blur-md",
+                style: "background: rgba(19,21,28,.95); border: 1px solid rgba(255,255,255,.07); box-shadow: 0 10px 30px -12px rgba(0,0,0,.9), inset 0 1px 0 0 rgba(255,255,255,.05);",
+                Avatar { name: me.display_name.clone(), color: me.accent_color.clone(), size: 30, status: Some(me.status) }
+                div { class: "min-w-0 flex-1",
+                    div { class: "text-[13px] font-semibold truncate", style: "color: var(--fg);", "{me.display_name}" }
+                    div { class: "text-[10px] truncate", style: "color: var(--muted);", {me.custom_status.clone().unwrap_or_default()} }
+                }
+                DockBtn {
+                    icon: if VOICE_MUTED() { "mic-off".to_string() } else { "mic".to_string() },
+                    tip: "Mute".to_string(),
+                    danger: VOICE_MUTED(),
+                    onclick: move |_| set_sig(&VOICE_MUTED,  !VOICE_MUTED()),
+                }
+                DockBtn {
+                    icon: if VOICE_DEAFENED() { "headphone-off".to_string() } else { "headphones".to_string() },
+                    tip: "Deafen".to_string(),
+                    danger: VOICE_DEAFENED(),
+                    onclick: move |_| set_sig(&VOICE_DEAFENED,  !VOICE_DEAFENED()),
+                }
+                DockBtn {
+                    icon: "settings".to_string(),
+                    tip: "Pengaturan".to_string(),
+                    danger: false,
+                    spin: true,
+                    onclick: move |_| set_sig(&SETTINGS_OPEN,  true),
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn DockBtn(
+    icon: String,
+    tip: String,
+    #[props(default = false)] danger: bool,
+    #[props(default = false)] spin: bool,
+    onclick: EventHandler<()>,
+) -> Element {
+    let style = if danger {
+        "background: rgba(244,63,94,.15); color: #fb7185;"
+    } else {
+        "color: var(--muted);"
+    };
+    let extra = if spin { "hover:rotate-45" } else { "" };
+    rsx! {
+        button {
+            class: "w-8 h-8 rounded-lg flex items-center justify-center transition-all duration-300 hover:bg-white/[0.08] active:scale-90 {extra}",
+            style: "{style}",
+            title: "{tip}", aria_label: "{tip}",
+            onclick: move |_| onclick.call(()),
+            Icon { name: icon, size: 16 }
+        }
+    }
+}
+
+#[component]
+fn ChannelRow(id: String, name: String, kind: ChannelKind, unread: u32, active: bool) -> Element {
+    let mut hover = use_signal(|| false);
+    let icon = match kind {
+        ChannelKind::Text => "hash",
+        ChannelKind::Voice => "volume",
+        ChannelKind::Announcement => "megaphone",
+    };
+    let style = if active {
+        "background: rgba(255,255,255,.07); color: #fff; box-shadow: inset 0 1px 0 0 rgba(255,255,255,.08);"
+    } else if *hover.read() {
+        "background: rgba(255,255,255,.04); color: #f4f5f8;"
+    } else {
+        "color: #8b90a0;"
+    };
+    let shift = if *hover.read() && !active { "translateX(1px)" } else { "none" };
+
+    rsx! {
+        button {
+            class: "w-[calc(100%-16px)] mx-2 my-[1px] px-2 py-1.5 rounded-lg flex items-center gap-2 text-left transition-all duration-150 active:scale-[0.99]",
+            style: "{style}",
+            onmouseenter: move |_| hover.set(true),
+            onmouseleave: move |_| hover.set(false),
+            onclick: move |_| {
+                if kind == ChannelKind::Voice {
+                    set_sig(&VOICE_JOINED,  true);
+                    toast(format!("Bergabung ke {name}"));
+                } else {
+                    set_sig(&ACTIVE_CHANNEL,  id.clone());
+                    set_sig(&ACTIVE_DM,  None);
+                }
+                set_sig(&DRAWER_LEFT,  false);
+            },
+            span { style: "transform: {shift}; transition: transform 180ms ease; display: flex;",
+                Icon { name: icon.to_string(), size: 16 }
+            }
+            span { class: "flex-1 truncate text-[14px]", "{name}" }
+            if unread > 0 {
+                span {
+                    class: "text-[10px] font-bold px-1.5 py-0.5 rounded-full",
+                    style: "background: #6366f1; color: #fff;",
+                    "{unread}"
+                }
+            }
+        }
+    }
+}

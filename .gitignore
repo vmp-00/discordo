@@ -1,0 +1,8 @@
+target/
+dist/
+.env
+.env.local
+node_modules/
+PRD.md
+.DS_Store
+*.log

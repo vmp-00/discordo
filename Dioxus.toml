@@ -1,0 +1,16 @@
+[application]
+name = "Discordo"
+default_platform = "web"
+
+[web.app]
+title = "Discordo — Rust chat client"
+
+[bundle]
+identifier = "com.discordo.app"
+publisher = "Wildan Fitrah Amrullah"
+name = "Discordo"
+icon = ["assets/logo.svg"]
+resources = ["assets/styles.css", "assets/livekit-bridge.js"]
+category = "Social Networking"
+short_description = "Discord-style chat built in Rust"
+long_description = "Discordo is a 100% Rust chat client built with Dioxus. Web (WASM), Windows and Android from one codebase, with offline guest demo mode and a Supabase realtime backend."

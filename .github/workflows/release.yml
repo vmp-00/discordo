@@ -1,0 +1,87 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - name: Tailwind CSS
+        run: |
+          npm install
+          npm run css
+      - uses: taiki-e/install-action@v2
+        with: { tool: dioxus-cli }
+      - name: Build desktop bundle
+        run: dx bundle --platform desktop --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: discordo-windows
+          path: |
+            target/dx/discordo/bundle/windows/**/*.exe
+            target/dx/discordo/bundle/windows/**/*.msi
+
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: android-actions/setup-android@v3
+      - name: Tailwind CSS
+        run: |
+          npm install
+          npm run css
+      - uses: taiki-e/install-action@v2
+        with: { tool: dioxus-cli }
+      - name: Build android bundle
+        run: dx bundle --platform android --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: discordo-android
+          path: target/dx/discordo/bundle/android/**/*.apk
+
+  build-web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - name: Tailwind CSS
+        run: |
+          npm install
+          npm run css
+      - uses: taiki-e/install-action@v2
+        with: { tool: dioxus-cli }
+      - name: Build web bundle
+        run: dx bundle --platform web --release
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: target/dx/discordo/release/web/public }
+
+  release:
+    needs: [build-windows, build-android, build-web]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: artifacts }
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/**/*
+          generate_release_notes: true
