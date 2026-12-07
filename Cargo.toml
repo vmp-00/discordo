@@ -1,6 +1,12 @@
 [workspace]
 resolver = "2"
-members = ["crates/discordo-core", "crates/discordo-ffi", "crates/discordo-desktop"]
+members = [
+    "crates/discordo-core",
+    "crates/discordo-ffi",
+    "crates/discordo-protocol",
+    "crates/discordo-server",
+    "crates/discordo-desktop",
+]
 
 [workspace.package]
 version = "0.1.0"

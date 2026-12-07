@@ -43,6 +43,9 @@ crates/
     tests/{guest_mode,cache_persistence}.rs
   discordo-ffi/        UniFFI (Kotlin Android .so · Swift iOS) + wasm-bindgen (Web)
     src/lib.rs, src/web.rs, src/bin/uniffi-bindgen.rs
+  discordo-protocol/   tipe wire bersama (Request/Response JSON line-delimited)
+  discordo-server/     Axum + SQLite (REST/WS) + node P2P iroh
+    src/{lib,db,p2p,main}.rs, tests/{http,p2p}.rs
   discordo-desktop/    lapisan tampilan Dioxus 0.6 (web · Windows · Android)
     src/main.rs, src/state/{app_state,bridge}.rs
     src/components/{layout,chat,voice,modals}/
@@ -121,6 +124,34 @@ Web (`wasm-bindgen`, tanpa SQLite):
 rustup target add wasm32-unknown-unknown
 cargo check -p discordo-ffi --no-default-features --features web --target wasm32-unknown-unknown
 wasm-pack build crates/discordo-ffi --no-default-features --features web --target web
+```
+
+## Server sendiri + P2P offline (Phase 4)
+
+`crates/discordo-server` = backend mandiri: Axum + SQLite, tanpa Supabase.
+
+```bash
+cargo run -p discordo-server                 # http://127.0.0.1:8080, db discordo.db
+DISCORDO_ADDR=0.0.0.0:8080 DISCORDO_DB=data/discordo.db DISCORDO_TOKEN=rahasia \
+  cargo run -p discordo-server               # wajib Authorization: Bearer <token>
+```
+
+| Endpoint | Fungsi |
+|---|---|
+| `GET /health` | status + `last_seq` |
+| `GET /channels/{id}/messages?since=<seq>` | riwayat pesan |
+| `POST /channels/{id}/messages` | kirim pesan (`{"content": "...", "author": {...}}`) |
+| `GET /ws` | WebSocket: `Request`/`Response` JSON line-delimited |
+| `GET /p2p/ticket` | ticket node iroh (string `id@ip:port`) |
+
+Wire protocol ada di `crates/discordo-protocol` (satu sumber tipe untuk HTTP, WS, dan QUIC).
+
+Mode P2P offline: node iroh (`presets::Minimal` + `RelayMode::Disabled`, ALPN
+`discordo/p2p/1`) melayani sinkronisasi pesan tanpa server dan tanpa DNS/relay.
+Ticket berformat `id@ip:port`; ganti `127.0.0.1` dengan IP LAN agar bisa di-dial peer.
+
+```bash
+DISCORDO_P2P=0 cargo run -p discordo-server  # matikan node P2P
 ```
 
 ## Konfigurasi backend (opsional)
