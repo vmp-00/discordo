@@ -142,6 +142,99 @@ async fn presence_clears_after_socket_closes() {
 }
 
 #[tokio::test]
+async fn pins_and_delete_flow() {
+    let addr = start(None).await;
+    let client = reqwest::Client::new();
+
+    let mut tokens = Vec::new();
+    for name in ["alice", "bob"] {
+        let auth: serde_json::Value = client
+            .post(format!("http://{addr}/auth/register"))
+            .json(&serde_json::json!({ "username": name, "password": "rahasia123" }))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        tokens.push(auth["token"].as_str().unwrap().to_string());
+    }
+    let (alice, bob) = (tokens[0].clone(), tokens[1].clone());
+
+    let posted: serde_json::Value = client
+        .post(format!("http://{addr}/channels/c-1/messages"))
+        .bearer_auth(&alice)
+        .json(&serde_json::json!({ "content": "pin aku" }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let id = posted["message"]["id"].as_str().unwrap().to_string();
+
+    let pin = client
+        .post(format!("http://{addr}/channels/c-1/pins/{id}"))
+        .bearer_auth(&alice)
+        .json(&serde_json::json!({ "pinned": true }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(pin.status(), 204);
+
+    let pins: Vec<String> = client
+        .get(format!("http://{addr}/channels/c-1/pins"))
+        .bearer_auth(&bob)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(pins, vec![id.clone()]);
+
+    let foreign = client
+        .delete(format!("http://{addr}/channels/c-1/messages/{id}"))
+        .bearer_auth(&bob)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(foreign.status(), 403);
+
+    let own = client
+        .delete(format!("http://{addr}/channels/c-1/messages/{id}"))
+        .bearer_auth(&alice)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(own.status(), 204);
+
+    let left: Vec<String> = client
+        .get(format!("http://{addr}/channels/c-1/pins"))
+        .bearer_auth(&alice)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(left.is_empty());
+
+    let missing = client
+        .post(format!("http://{addr}/channels/c-1/pins/tidak-ada"))
+        .bearer_auth(&alice)
+        .json(&serde_json::json!({ "pinned": true }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing.status(), 404);
+}
+
+#[tokio::test]
 async fn search_finds_message_content() {
     let addr = start(None).await;
     let client = reqwest::Client::new();

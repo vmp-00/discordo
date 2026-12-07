@@ -170,12 +170,38 @@ pub fn MessageItem(message: Message, onreact: EventHandler<(String, String)>) ->
                         },
                         Icon { name: "message".to_string(), size: 14 }
                     }
-                    button {
-                        class: "w-7 h-7 rounded-md flex items-center justify-center transition-transform duration-150 hover:scale-110 active:scale-90",
-                        style: "color: var(--muted);",
-                        title: "Lainnya", aria_label: "Lainnya",
-                        onclick: move |_| crate::state::app_state::toast("Menu pesan: pin, salin, hapus (demo)"),
-                        Icon { name: "more".to_string(), size: 14 }
+                    {
+                        let pinned = crate::state::conn::PINS().iter().any(|id| id == &message.id);
+                        let mine = crate::state::conn::USERNAME().as_deref() == Some(message.author_name.as_str());
+                        let (cid, mid) = (message.channel_id.clone(), message.id.clone());
+                        rsx! {
+                            button {
+                                class: "w-7 h-7 rounded-md flex items-center justify-center transition-transform duration-150 hover:scale-110 active:scale-90",
+                                style: if pinned { "color: #a5b4fc;" } else { "color: var(--muted);" },
+                                title: if pinned { "Lepas pin" } else { "Pin pesan" },
+                                aria_label: "Pin pesan",
+                                onclick: move |_| {
+                                    let (cid, mid) = (cid.clone(), mid.clone());
+                                    spawn(async move { crate::state::conn::toggle_pin(&cid, &mid).await });
+                                },
+                                Icon { name: "pin".to_string(), size: 14 }
+                            }
+                            if mine {
+                                button {
+                                    class: "w-7 h-7 rounded-md flex items-center justify-center transition-transform duration-150 hover:scale-110 active:scale-90",
+                                    style: "color: #fca5a5;",
+                                    title: "Hapus pesan", aria_label: "Hapus pesan",
+                                    onclick: {
+                                        let (cid, mid) = (message.channel_id.clone(), message.id.clone());
+                                        move |_| {
+                                            let (cid, mid) = (cid.clone(), mid.clone());
+                                            spawn(async move { crate::state::conn::delete_message(&cid, &mid).await });
+                                        }
+                                    },
+                                    Icon { name: "trash".to_string(), size: 14 }
+                                }
+                            }
+                        }
                     }
                 }
             }

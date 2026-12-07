@@ -59,6 +59,11 @@ impl Db {
                  sent_at     INTEGER NOT NULL
              );
              CREATE INDEX IF NOT EXISTS idx_messages_channel ON messages(channel_id, seq);
+             CREATE TABLE IF NOT EXISTS pins (
+                 channel_id TEXT NOT NULL,
+                 message_id TEXT NOT NULL,
+                 PRIMARY KEY (channel_id, message_id)
+             );
              CREATE TABLE IF NOT EXISTS users (
                  id        TEXT PRIMARY KEY,
                  name      TEXT NOT NULL UNIQUE,
@@ -149,6 +154,63 @@ impl Db {
             out.push(row?);
         }
         Ok(out)
+    }
+
+    /// Tandai/lepas pin. `false` kalau pesan tidak ada di channel itu.
+    pub fn set_pinned(&self, channel_id: &str, message_id: &str, pinned: bool) -> Result<bool, DbError> {
+        let conn = self.conn.lock().expect("db lock");
+        if pinned {
+            let exists: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM messages WHERE channel_id = ?1 AND id = ?2",
+                params![channel_id, message_id],
+                |row| row.get(0),
+            )?;
+            if exists == 0 {
+                return Ok(false);
+            }
+            conn.execute(
+                "INSERT OR IGNORE INTO pins (channel_id, message_id) VALUES (?1, ?2)",
+                params![channel_id, message_id],
+            )?;
+        } else {
+            conn.execute(
+                "DELETE FROM pins WHERE channel_id = ?1 AND message_id = ?2",
+                params![channel_id, message_id],
+            )?;
+        }
+        Ok(true)
+    }
+
+    /// Id pesan yang di-pin di satu channel, urut terbaru dulu.
+    pub fn pins(&self, channel_id: &str) -> Result<Vec<String>, DbError> {
+        let conn = self.conn.lock().expect("db lock");
+        let mut stmt = conn.prepare(
+            "SELECT p.message_id FROM pins p
+             JOIN messages m ON m.id = p.message_id
+             WHERE p.channel_id = ?1 ORDER BY m.seq DESC",
+        )?;
+        let rows = stmt.query_map(params![channel_id], |row| row.get::<_, String>(0))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    /// Hapus pesan; hanya penulisnya sendiri. `false` kalau bukan miliknya.
+    pub fn delete_message(&self, channel_id: &str, message_id: &str, author_id: &str) -> Result<bool, DbError> {
+        let conn = self.conn.lock().expect("db lock");
+        let removed = conn.execute(
+            "DELETE FROM messages WHERE channel_id = ?1 AND id = ?2 AND author_id = ?3",
+            params![channel_id, message_id, author_id],
+        )?;
+        if removed > 0 {
+            let _ = conn.execute(
+                "DELETE FROM pins WHERE channel_id = ?1 AND message_id = ?2",
+                params![channel_id, message_id],
+            );
+        }
+        Ok(removed > 0)
     }
 
     /// Cari isi pesan (LIKE, tanpa case untuk ASCII) di semua channel.

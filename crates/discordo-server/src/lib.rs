@@ -19,7 +19,7 @@ use axum::{
     },
     http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{delete, get, post},
     Json, Router,
 };
 use discordo_protocol::{encode, Author, Request, Response as Event, WireMessage};
@@ -110,6 +110,10 @@ pub enum ServerError {
     Unauthorized,
     #[error("{0}")]
     Conflict(&'static str),
+    #[error("tidak ditemukan")]
+    NotFound,
+    #[error("tidak diizinkan")]
+    Forbidden,
     #[error("tidak ada peer P2P aktif")]
     NoP2p,
     #[error("peer: {0}")]
@@ -122,6 +126,8 @@ impl IntoResponse for ServerError {
             ServerError::BadRequest(_) => StatusCode::BAD_REQUEST,
             ServerError::Unauthorized => StatusCode::UNAUTHORIZED,
             ServerError::Conflict(_) => StatusCode::CONFLICT,
+            ServerError::NotFound => StatusCode::NOT_FOUND,
+            ServerError::Forbidden => StatusCode::FORBIDDEN,
             ServerError::NoP2p => StatusCode::SERVICE_UNAVAILABLE,
             ServerError::Peer(_) => StatusCode::BAD_GATEWAY,
             ServerError::Db(_) => StatusCode::INTERNAL_SERVER_ERROR,
@@ -144,6 +150,9 @@ pub fn router(state: AppState) -> Router {
         .route("/users/{name}/key", get(get_key))
         .route("/dm", get(list_dms).post(open_dm))
         .route("/channels/{channel_id}/typing", post(typing))
+        .route("/channels/{channel_id}/pins", get(list_pins))
+        .route("/channels/{channel_id}/pins/{message_id}", post(toggle_pin))
+        .route("/channels/{channel_id}/messages/{message_id}", delete(delete_message))
         .route("/presence", get(presence))
         .route("/search", get(search_messages))
         .route("/ws", get(ws_upgrade));
@@ -606,6 +615,50 @@ async fn typing(
     };
     let _ = state.events.send(Event::Typing { channel_id, author: who });
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// `GET /channels/{id}/pins` id pesan yang di-pin.
+async fn list_pins(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(channel_id): Path<String>,
+) -> Result<Json<Vec<String>>, ServerError> {
+    authorized(&state, &headers)?;
+    Ok(Json(state.db.pins(&channel_id)?))
+}
+
+/// `POST /channels/{id}/pins/{msg}` pin/lepas pin (`{"pinned":false}` untuk lepas).
+async fn toggle_pin(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((channel_id, message_id)): Path<(String, String)>,
+    body: Option<Json<serde_json::Value>>,
+) -> Result<StatusCode, ServerError> {
+    authorized(&state, &headers)?;
+    let pinned = body
+        .and_then(|Json(value)| value.get("pinned").and_then(|v| v.as_bool()))
+        .unwrap_or(true);
+    if !state.db.set_pinned(&channel_id, &message_id, pinned)? {
+        return Err(ServerError::NotFound);
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `DELETE /channels/{id}/messages/{msg}` hapus pesan milik sendiri.
+async fn delete_message(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((channel_id, message_id)): Path<(String, String)>,
+) -> Result<StatusCode, ServerError> {
+    authorized(&state, &headers)?;
+    let Some(user) = session_user(&state, &headers)? else {
+        return Err(ServerError::Unauthorized);
+    };
+    if state.db.delete_message(&channel_id, &message_id, &user.id)? {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(ServerError::Forbidden)
+    }
 }
 
 /// `GET /presence` daftar user dengan socket WS terbuka.

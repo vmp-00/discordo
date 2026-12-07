@@ -317,6 +317,12 @@ impl DiscordoClient {
 
     /// Majukan waktu: tandai pesan terkirim, balas dengan bot demo.
     /// Mengembalikan event yang dipancarkan (urutan = urutan kejadian).
+    /// Buang pesan yang sudah dihapus di server.
+    pub fn remove_message(&self, channel_id: &str, message_id: &str) -> Result<bool> {
+        let mut state = self.state.write().expect("state lock");
+                Ok(state.remove_message(channel_id, message_id))
+    }
+
     pub fn tick(&self, now: u64) -> Vec<Event> {
         let mut events = Vec::new();
         {

@@ -365,6 +365,37 @@ impl ServerApi {
         serde_json::from_str(&text).map_err(|e| DiscordoError::Parse(e.to_string()))
     }
 
+    /// Pin/lepas pin pesan di channel.
+    pub async fn pin(&self, channel_id: &str, message_id: &str, pinned: bool) -> Result<()> {
+        http_post(
+            &self.url(&format!("/channels/{channel_id}/pins/{message_id}")),
+            self.token.as_deref(),
+            &serde_json::json!({ "pinned": pinned }),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// Id pesan yang di-pin di channel.
+    pub async fn pins(&self, channel_id: &str) -> Result<Vec<String>> {
+        let text = http_get(
+            &self.url(&format!("/channels/{channel_id}/pins")),
+            self.token.as_deref(),
+        )
+        .await?;
+        serde_json::from_str(&text).map_err(|e| DiscordoError::Parse(e.to_string()))
+    }
+
+    /// Hapus pesan milik sendiri.
+    pub async fn delete_message(&self, channel_id: &str, message_id: &str) -> Result<()> {
+        http_delete(
+            &self.url(&format!("/channels/{channel_id}/messages/{message_id}")),
+            self.token.as_deref(),
+        )
+        .await
+        .map(|_| ())
+    }
+
     /// Cari isi pesan di semua channel.
     pub async fn search(&self, query: &str) -> Result<Vec<ApiMessage>> {
         let text = http_get(
@@ -407,6 +438,15 @@ async fn http_get(url: &str, token: Option<&str>) -> Result<String> {
 #[cfg(all(feature = "native-net", not(target_arch = "wasm32")))]
 async fn http_post(url: &str, token: Option<&str>, body: &serde_json::Value) -> Result<String> {
     let mut req = reqwest::Client::new().post(url).json(body);
+    if let Some(t) = token {
+        req = req.header("Authorization", format!("Bearer {t}"));
+    }
+    finish(req.send().await.map_err(|e| DiscordoError::Transport(e.to_string()))?).await
+}
+
+#[cfg(all(feature = "native-net", not(target_arch = "wasm32")))]
+async fn http_delete(url: &str, token: Option<&str>) -> Result<String> {
+    let mut req = reqwest::Client::new().delete(url);
     if let Some(t) = token {
         req = req.header("Authorization", format!("Bearer {t}"));
     }
@@ -469,6 +509,15 @@ async fn http_post(url: &str, token: Option<&str>, body: &serde_json::Value) -> 
 }
 
 #[cfg(all(feature = "web-net", target_arch = "wasm32"))]
+async fn http_delete(url: &str, token: Option<&str>) -> Result<String> {
+    let mut req = gloo_net::http::Request::delete(url);
+    if let Some(t) = token {
+        req = req.header("Authorization", &format!("Bearer {t}"));
+    }
+    web_finish(req.send().await.map_err(|e| DiscordoError::Transport(e.to_string()))?).await
+}
+
+#[cfg(all(feature = "web-net", target_arch = "wasm32"))]
 async fn http_post_file(
     url: &str,
     token: Option<&str>,
@@ -515,6 +564,14 @@ async fn http_get(_url: &str, _token: Option<&str>) -> Result<String> {
     all(feature = "web-net", target_arch = "wasm32")
 )))]
 async fn http_post(_url: &str, _token: Option<&str>, _body: &serde_json::Value) -> Result<String> {
+    Err(DiscordoError::TransportDisabled)
+}
+
+#[cfg(not(any(
+    all(feature = "native-net", not(target_arch = "wasm32")),
+    all(feature = "web-net", target_arch = "wasm32")
+)))]
+async fn http_delete(_url: &str, _token: Option<&str>) -> Result<String> {
     Err(DiscordoError::TransportDisabled)
 }
 

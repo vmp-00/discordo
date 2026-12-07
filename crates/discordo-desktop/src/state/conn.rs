@@ -53,6 +53,8 @@ pub static DM_OPEN: GlobalSignal<bool> = Signal::global(|| false);
 pub static TYPING: GlobalSignal<Vec<(String, String, u64)>> = Signal::global(Vec::new);
 /// Nama user yang online menurut server.
 pub static ONLINE_USERS: GlobalSignal<Vec<String>> = Signal::global(Vec::new);
+/// Id pesan yang di-pin di channel aktif.
+pub static PINS: GlobalSignal<Vec<String>> = Signal::global(Vec::new);
 /// (channel, jumlah pesan belum dibaca).
 pub static UNREAD: GlobalSignal<Vec<(String, u32)>> = Signal::global(Vec::new);
 /// Waktu kirim indikator "mengetik" terakhir (throttle 2 s).
@@ -130,6 +132,9 @@ pub async fn pull(channel_id: &str) -> Result<usize, String> {
     let api = api()?;
     let list = api.messages(channel_id, 0).await.map_err(|e| e.to_string())?;
     let added = merge(&list);
+    if let Ok(pins) = api.pins(channel_id).await {
+        set_sig(&PINS, pins);
+    }
     if let Ok(users) = api.presence().await {
         set_sig(&ONLINE_USERS, users.into_iter().map(|u| u.name).collect());
     }
@@ -151,6 +156,48 @@ pub async fn notify_typing(channel_id: &str) {
     }
     if let Ok(api) = api() {
         let _ = api.send_typing(channel_id).await;
+    }
+}
+
+/// Pin/lepas pin pesan (hanya mode server; Guest hanya toast).
+pub async fn toggle_pin(channel_id: &str, message_id: &str) {
+    if !is_server_mode() {
+        crate::toast("Pin butuh mode server · aktifkan di menu Koneksi");
+        return;
+    }
+    let on = !PINS().iter().any(|id| id == message_id);
+    match api() {
+        Ok(api) => match api.pin(channel_id, message_id, on).await {
+            Ok(()) => {
+                let mut pins = PINS.write();
+                pins.retain(|id| id != message_id);
+                if on {
+                    pins.insert(0, message_id.to_string());
+                }
+                crate::toast(if on { "Pesan di-pin" } else { "Pin dilepas" });
+            }
+            Err(e) => crate::toast(e.to_string()),
+        },
+        Err(e) => crate::toast(e.to_string()),
+    }
+}
+
+/// Hapus pesan milik sendiri, lalu buang dari cache.
+pub async fn delete_message(channel_id: &str, message_id: &str) {
+    if !is_server_mode() {
+        crate::toast("Hapus pesan butuh mode server");
+        return;
+    }
+    match api() {
+        Ok(api) => match api.delete_message(channel_id, message_id).await {
+            Ok(()) => {
+                let _ = bridge::client().remove_message(channel_id, message_id);
+                PINS.write().retain(|id| id != message_id);
+                crate::toast("Pesan dihapus");
+            }
+            Err(e) => crate::toast(e.to_string()),
+        },
+        Err(e) => crate::toast(e.to_string()),
     }
 }
 

@@ -213,4 +213,16 @@ impl AppState {
         list.push(message);
         true
     }
+
+    /// Hapus pesan dari cache (setelah server mengonfirmasi).
+    pub fn remove_message(&mut self, channel_id: &str, message_id: &str) -> bool {
+        match self.messages.get_mut(channel_id) {
+            Some(list) => {
+                let before = list.len();
+                list.retain(|m| m.id != message_id);
+                list.len() != before
+            }
+            None => false,
+        }
+    }
 }
