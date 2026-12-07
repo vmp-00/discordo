@@ -1,25 +1,25 @@
-# Kebijakan Keamanan
+# Security Policy
 
-## Melaporkan celah
+## Reporting a vulnerability
 
-Jangan buka issue publik untuk masalah keamanan.
+Please do not open a public issue for security problems.
 
-- [Security advisory](https://github.com/vmp-00/discordo/security/advisories/new) (disarankan, privat)
-- atau email ke `vemprs@users.noreply.github.com`
+- [Security advisory](https://github.com/vmp-00/discordo/security/advisories/new) (preferred, private)
+- or email `vemprs@users.noreply.github.com`
 
-Sertakan: versi, platform, langkah reproduksi, dan dampak. Kami balas dalam 7 hari dan memberi kredit bila diminta.
+Include the version, platform, reproduction steps, and impact. We reply within 7 days and credit you on request.
 
-## Cakupan
+## Scope
 
-| Masuk cakupan | Di luar cakupan |
+| In scope | Out of scope |
 |---|---|
-| `discordo-core` (kripto, state, cache) | Instance server pihak ketiga |
-| `discordo-server` (HTTP, WS, P2P, auth) | Bug di Dioxus, iroh, atau dependensi upstream |
-| Build dan workflow rilis | Serangan fisik pada perangkat pengguna |
+| `discordo-core` (crypto, state, cache) | Third-party server instances |
+| `discordo-server` (HTTP, WS, P2P, auth) | Bugs in Dioxus, iroh, or other upstream dependencies |
+| Build and release workflows | Physical attacks on a user's device |
 
-## Yang sudah ada
+## What already exists
 
-- DM disegel di klien: X25519 + ChaCha20-Poly1305
-- Password server di-hash Argon2id
-- Token Bearer opsional untuk server mandiri
-- Tidak ada kredensial yang disimpan di repo; hanya `.env.example`
+- DMs are sealed client-side: X25519 + ChaCha20-Poly1305
+- Server passwords are hashed with Argon2id
+- Optional Bearer token for self-hosted servers
+- No credentials in the repo; only `.env.example`
