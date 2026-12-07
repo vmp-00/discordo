@@ -11,6 +11,13 @@ pub fn TitleBar() -> Element {
     let max = win.clone();
     let close = win.clone();
 
+    let mode = crate::state::conn::MODE();
+    let (badge, fg, bg, br) = match mode {
+        crate::state::conn::Mode::Guest => ("Guest Demo", "#fbbf24", "rgba(251,191,36,.14)", "rgba(251,191,36,.32)"),
+        crate::state::conn::Mode::Server => ("Self-Hosted", "#4ade80", "rgba(74,222,128,.14)", "rgba(74,222,128,.32)"),
+        crate::state::conn::Mode::P2p => ("P2P", "#818cf8", "rgba(129,140,248,.14)", "rgba(129,140,248,.32)"),
+    };
+
     rsx! {
         div {
             class: "titlebar h-[34px] shrink-0 flex items-center justify-between select-none",
@@ -30,10 +37,17 @@ pub fn TitleBar() -> Element {
                     path { d: "M8 11V7a4 4 0 0 1 8 0v4" }
                 }
                 span { class: "text-[12px] font-semibold tracking-tight", style: "color: #e8eaf2;", "Discordo" }
-                span {
-                    class: "text-[10px] px-1.5 py-[1px] rounded-full",
-                    style: "background: rgba(99,102,241,.15); color: #a5b4fc; border: 1px solid rgba(99,102,241,.25);",
-                    "v0.2"
+                button {
+                    class: "text-[10px] px-1.5 py-[1px] rounded-full transition-colors",
+                    style: "background: {bg}; color: {fg}; border: 1px solid {br};",
+                    title: "Klik untuk ganti mode koneksi",
+                    aria_label: "Mode koneksi: {badge}",
+                    onmousedown: move |e| e.stop_propagation(),
+                    onclick: move |e| {
+                        e.stop_propagation();
+                        *crate::state::conn::CONN_OPEN.write() = true;
+                    },
+                    "{badge}"
                 }
             }
 
