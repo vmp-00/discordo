@@ -31,7 +31,19 @@ Semua biner ada di [rilis terbaru](https://github.com/vmp-00/discordo/releases/l
 
 Tanpa unduh sama sekali: **[demo WASM](https://vmp-00.github.io/discordo/)** jalan di browser.
 
-Linux dan macOS belum punya biner rilis: build sendiri, lihat [CONTRIBUTING.md](CONTRIBUTING.md).
+### Lewat terminal
+
+```powershell
+# Windows: unduh portable, taruh di %LOCALAPPDATA%\Discordo, tambah ke PATH
+irm https://raw.githubusercontent.com/vmp-00/discordo/main/install.ps1 | iex
+```
+
+```bash
+# Linux: biner server ke ~/.local/bin (pilih aset lain dengan argumen, mis. app-debug.apk)
+curl -fsSL https://raw.githubusercontent.com/vmp-00/discordo/main/install.sh | sh
+```
+
+Linux dan macOS belum punya biner desktop di rilis: build sendiri, lihat [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Fitur
 
