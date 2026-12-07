@@ -16,12 +16,29 @@ enum Action {
     Guest,
     Connection,
     Auth,
+    Message(String),
 }
 
 #[component]
 pub fn CommandPalette() -> Element {
     let mut query = use_signal(String::new);
     let q = query();
+    // Hasil pencarian isi pesan dari server (mode Server saja).
+    let mut hits = use_signal(Vec::<discordo_core::services::ApiMessage>::new);
+    use_effect(move || {
+        let text = query().trim().to_string();
+        if text.len() < 2 || !conn::is_server_mode() {
+            hits.set(Vec::new());
+            return;
+        }
+        spawn(async move {
+            if let Ok(api) = conn::api() {
+                if let Ok(found) = api.search(&text).await {
+                    hits.set(found.into_iter().take(6).collect());
+                }
+            }
+        });
+    });
 
     let servers = data::servers();
     let mut items: Vec<(String, String, String, Action)> = Vec::new(); // (label, hint, icon, action)
@@ -50,6 +67,15 @@ pub fn CommandPalette() -> Element {
     items.push(("Mode Guest Demo".into(), "Tanpa backend".into(), "sparkles".into(), Action::Guest));
     items.push(("Koneksi & Mode".into(), conn::MODE().label().into(), "zap".into(), Action::Connection));
     items.push(("Login / Daftar".into(), conn::SERVER_URL(), "lock".into(), Action::Auth));
+
+    for m in hits.read().iter() {
+        items.push((
+            m.content.chars().take(80).collect::<String>(),
+            m.author.name.clone(),
+            "search".into(),
+            Action::Message(m.channel_id.clone()),
+        ));
+    }
 
     let mut results: Vec<_> = items
         .into_iter()
@@ -116,6 +142,10 @@ pub fn CommandPalette() -> Element {
                                     }
                                     Action::Connection => set_sig(&conn::CONN_OPEN, true),
                                     Action::Auth => set_sig(&AUTH_OPEN, true),
+                                    Action::Message(cid) => {
+                                        set_sig(&ACTIVE_CHANNEL,  cid);
+                                        toast("Pindah ke channel hasil pencarian");
+                                    }
                                 }
                                 set_sig(&PALETTE_OPEN,  false);
                             }

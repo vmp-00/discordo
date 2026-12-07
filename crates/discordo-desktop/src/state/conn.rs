@@ -5,7 +5,7 @@
 
 use dioxus::prelude::*;
 use discordo_core::models::{Message, MessageStatus};
-use discordo_core::services::{ApiAuthor, ApiDm, ApiMessage, ServerApi};
+use discordo_core::services::{ApiAuthor, ApiDm, ApiEvent, ApiMessage, ServerApi};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
@@ -49,16 +49,24 @@ pub static PEER: GlobalSignal<Option<String>> = Signal::global(|| None);
 pub static DMS: GlobalSignal<Vec<ApiDm>> = Signal::global(Vec::new);
 /// Modal "Pesan baru".
 pub static DM_OPEN: GlobalSignal<bool> = Signal::global(|| false);
+/// (channel, nama pengetik, waktu ms) · kedaluwarsa 5 s.
+pub static TYPING: GlobalSignal<Vec<(String, String, u64)>> = Signal::global(Vec::new);
+/// Nama user yang online menurut server.
+pub static ONLINE_USERS: GlobalSignal<Vec<String>> = Signal::global(Vec::new);
+/// (channel, jumlah pesan belum dibaca).
+pub static UNREAD: GlobalSignal<Vec<(String, u32)>> = Signal::global(Vec::new);
+/// Waktu kirim indikator "mengetik" terakhir (throttle 2 s).
+static LAST_TYPING: Mutex<u64> = Mutex::new(0);
 /// Kunci privat E2EE (hex) hasil restore dari `localStorage`.
 static SECRET_HEX: Mutex<Option<String>> = Mutex::new(None);
 /// Public key peer per channel DM (`dm-...` -> 32 byte).
 static PEER_KEYS: Mutex<Option<HashMap<String, [u8; 32]>>> = Mutex::new(None);
 
-fn api() -> Result<ServerApi, String> {
+pub fn api() -> Result<ServerApi, String> {
     ServerApi::new(&SERVER_URL(), TOKEN()).map_err(|e| e.to_string())
 }
 
-fn is_server_mode() -> bool {
+pub fn is_server_mode() -> bool {
     matches!(MODE(), Mode::Server | Mode::P2p)
 }
 
@@ -121,7 +129,55 @@ pub async fn refresh() -> Result<(), String> {
 pub async fn pull(channel_id: &str) -> Result<usize, String> {
     let api = api()?;
     let list = api.messages(channel_id, 0).await.map_err(|e| e.to_string())?;
-    Ok(merge(&list))
+    let added = merge(&list);
+    if let Ok(users) = api.presence().await {
+        set_sig(&ONLINE_USERS, users.into_iter().map(|u| u.name).collect());
+    }
+    Ok(added)
+}
+
+/// Kabari server bahwa kita mengetik (maks. sekali tiap 2 detik).
+pub async fn notify_typing(channel_id: &str) {
+    if !is_server_mode() {
+        return;
+    }
+    let now = bridge::now_ms();
+    {
+        let mut last = LAST_TYPING.lock().unwrap_or_else(|e| e.into_inner());
+        if now - *last < 2_000 {
+            return;
+        }
+        *last = now;
+    }
+    if let Ok(api) = api() {
+        let _ = api.send_typing(channel_id).await;
+    }
+}
+
+/// Tandai channel dibaca (hapus badge).
+pub fn clear_unread(channel_id: &str) {
+    let mut list = UNREAD.write();
+    list.retain(|(id, _)| id != channel_id);
+}
+
+fn bump_unread(channel_id: &str) {
+    let mut list = UNREAD.write();
+    match list.iter_mut().find(|(id, _)| id == channel_id) {
+        Some(slot) => slot.1 = slot.1.saturating_add(1),
+        None => list.push((channel_id.to_string(), 1)),
+    }
+}
+
+/// Notifikasi desktop/browser kalau jendela tidak aktif.
+fn notify(title: &str, body: &str) {
+    let title = serde_json::to_string(title).unwrap_or_default();
+    let body = serde_json::to_string(body).unwrap_or_default();
+    let js = format!(
+        "try {{ if (document.hidden && Notification && Notification.permission === 'granted') new Notification({title}, {{ body: {body} }}) }} catch (e) {{}}"
+    );
+    spawn(async move {
+        let _ = document::eval(&js).await;
+    });
 }
 
 fn merge(list: &[ApiMessage]) -> usize {
@@ -137,6 +193,11 @@ fn merge(list: &[ApiMessage]) -> usize {
         msg.attachment = m.attachment.clone().map(|u| absolute(&u));
         if let Ok(true) = bridge::client().import_message(msg) {
             added += 1;
+            // Pesan dari orang lain di channel lain: badge + notifikasi.
+            if m.channel_id != ACTIVE_CHANNEL() && Some(&m.author.name) != USERNAME().as_ref() {
+                bump_unread(&m.channel_id);
+                notify(&m.author.name, &text.chars().take(140).collect::<String>());
+            }
         }
     }
     added
@@ -428,8 +489,23 @@ pub fn start_realtime() {
             };
             // Putus koneksi (atau server lama) = coba lagi; polling tetap jalan.
             let _ = api
-                .subscribe(me, |msg| {
-                    merge(&[msg]);
+                .subscribe(me, |event| match event {
+                    ApiEvent::Message(msg) => {
+                        merge(&[msg]);
+                    }
+                    ApiEvent::Typing { channel_id, author } => {
+                        let now = bridge::now_ms();
+                        let mut list = TYPING.write();
+                        list.retain(|(c, a, at)| now - at < 5_000 && !(c == &channel_id && a == &author));
+                        list.push((channel_id, author, now));
+                    }
+                    ApiEvent::Presence { name, online } => {
+                        let mut users = ONLINE_USERS.write();
+                        users.retain(|u| u != &name);
+                        if online {
+                            users.push(name);
+                        }
+                    }
                 })
                 .await;
             sleep_ms(2_000).await;

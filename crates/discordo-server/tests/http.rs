@@ -79,6 +79,11 @@ async fn ws_welcomes_and_broadcasts() {
     let welcome = next_json(&mut socket).await;
     assert_eq!(welcome["t"], "welcome");
 
+    // Hello juga memicu siaran presence (user ini online).
+    let presence = next_json(&mut socket).await;
+    assert_eq!(presence["t"], "presence");
+    assert_eq!(presence["online"], true);
+
     reqwest::Client::new()
         .post(format!("http://{addr}/channels/c-1/messages"))
         .json(&serde_json::json!({ "content": "siaran" }))
@@ -91,6 +96,86 @@ async fn ws_welcomes_and_broadcasts() {
     let event = next_json(&mut socket).await;
     assert_eq!(event["t"], "message");
     assert_eq!(event["message"]["content"], "siaran");
+}
+
+#[tokio::test]
+async fn ws_broadcasts_typing() {
+    let addr = start(None).await;
+    let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws")).await.unwrap();
+    let hello = serde_json::json!({ "t": "hello", "version": 1, "author": { "id": "u-me", "name": "Wildan" } });
+    socket.send(Ws::Text(hello.to_string().into())).await.unwrap();
+    assert_eq!(next_json(&mut socket).await["t"], "welcome");
+    assert_eq!(next_json(&mut socket).await["t"], "presence");
+
+    reqwest::Client::new()
+        .post(format!("http://{addr}/channels/c-1/typing"))
+        .json(&serde_json::json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+
+    let event = next_json(&mut socket).await;
+    assert_eq!(event["t"], "typing");
+    assert_eq!(event["channel_id"], "c-1");
+    assert_eq!(event["author"]["name"], "Anonim");
+}
+
+#[tokio::test]
+async fn presence_clears_after_socket_closes() {
+    let addr = start(None).await;
+    let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws")).await.unwrap();
+    let hello = serde_json::json!({ "t": "hello", "version": 1, "author": { "id": "u-me", "name": "Wildan" } });
+    socket.send(Ws::Text(hello.to_string().into())).await.unwrap();
+    assert_eq!(next_json(&mut socket).await["t"], "welcome");
+    assert_eq!(next_json(&mut socket).await["t"], "presence");
+
+    let online: serde_json::Value = reqwest::get(format!("http://{addr}/presence")).await.unwrap().json().await.unwrap();
+    assert_eq!(online[0]["name"], "Wildan");
+
+    drop(socket);
+    tokio::time::sleep(Duration::from_millis(400)).await;
+
+    let after: serde_json::Value = reqwest::get(format!("http://{addr}/presence")).await.unwrap().json().await.unwrap();
+    assert!(after.as_array().unwrap().is_empty(), "presence harus kosong: {after}");
+}
+
+#[tokio::test]
+async fn search_finds_message_content() {
+    let addr = start(None).await;
+    let client = reqwest::Client::new();
+    for text in ["halo dunia", "tidak cocok"] {
+        client
+            .post(format!("http://{addr}/channels/c-1/messages"))
+            .json(&serde_json::json!({ "content": text }))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+    }
+
+    let hits: serde_json::Value = client
+        .get(format!("http://{addr}/search?q=halo"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(hits.as_array().unwrap().len(), 1);
+    assert_eq!(hits[0]["content"], "halo dunia");
+
+    let short: serde_json::Value = client
+        .get(format!("http://{addr}/search?q=h"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(short.as_array().unwrap().is_empty());
 }
 
 async fn next_json(

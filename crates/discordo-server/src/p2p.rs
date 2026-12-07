@@ -88,6 +88,7 @@ impl ProtocolHandler for SyncHandler {
                     Ok(messages) => Event::History { channel_id, messages },
                     Err(e) => Event::Error { code: "db".into(), message: e.to_string() },
                 },
+                Ok(Request::Typing { .. }) => Event::Pong,
                 Ok(Request::Send { channel_id, content }) => {
                     let who = discordo_protocol::Author { id: "u-p2p".into(), name: "Peer".into() };
                     match self.state.store(&channel_id, &who, &content, None) {

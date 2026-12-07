@@ -59,6 +59,27 @@ pub struct ApiDm {
     pub public_key: Option<String>,
 }
 
+/// Percent-encode minimal untuk query string (tanpa dependensi baru).
+fn urlencode(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for byte in input.as_bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(*byte as char),
+            b' ' => out.push('+'),
+            other => out.push_str(&format!("%{other:02X}")),
+        }
+    }
+    out
+}
+
+/// Kejadian real-time dari `GET /ws`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ApiEvent {
+    Message(ApiMessage),
+    Typing { channel_id: String, author: String },
+    Presence { name: String, online: bool },
+}
+
 #[derive(Deserialize)]
 struct AuthOk {
     token: String,
@@ -255,9 +276,9 @@ impl ServerApi {
     /// Memanggil `on_message` untuk tiap `Event::Message`; kembali saat socket
     /// tertutup. Versi protokol di-hardcode 1 (server menolak versi lain).
     #[cfg(all(feature = "native-net", not(target_arch = "wasm32")))]
-    pub async fn subscribe<F>(&self, author: ApiAuthor, mut on_message: F) -> Result<()>
+    pub async fn subscribe<F>(&self, author: ApiAuthor, mut on_event: F) -> Result<()>
     where
-        F: FnMut(ApiMessage),
+        F: FnMut(ApiEvent),
     {
         use futures_util::{SinkExt, StreamExt};
         use tokio_tungstenite::tungstenite::Message as WsFrame;
@@ -284,13 +305,35 @@ impl ServerApi {
             let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
                 continue;
             };
-            if value.get("t").and_then(|t| t.as_str()) != Some("message") {
-                continue;
-            }
-            if let Some(msg) = value.get("message") {
-                if let Ok(msg) = serde_json::from_value::<ApiMessage>(msg.clone()) {
-                    on_message(msg);
+            match value.get("t").and_then(|t| t.as_str()) {
+                Some("message") => {
+                    if let Some(msg) = value.get("message") {
+                        if let Ok(msg) = serde_json::from_value::<ApiMessage>(msg.clone()) {
+                            on_event(ApiEvent::Message(msg));
+                        }
+                    }
                 }
+                Some("typing") => {
+                    let channel_id = value.get("channel_id").and_then(|v| v.as_str()).unwrap_or_default();
+                    let name = value
+                        .get("author")
+                        .and_then(|a| a.get("name"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("Seseorang");
+                    on_event(ApiEvent::Typing { channel_id: channel_id.to_string(), author: name.to_string() });
+                }
+                Some("presence") => {
+                    let name = value
+                        .get("user")
+                        .and_then(|a| a.get("name"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default();
+                    let online = value.get("online").and_then(|v| v.as_bool()).unwrap_or(false);
+                    if !name.is_empty() {
+                        on_event(ApiEvent::Presence { name: name.to_string(), online });
+                    }
+                }
+                _ => {}
             }
         }
         Ok(())
@@ -298,11 +341,38 @@ impl ServerApi {
 
     /// Web/WASM belum punya klien WS: desktop-web tetap memakai polling.
     #[cfg(not(all(feature = "native-net", not(target_arch = "wasm32"))))]
-    pub async fn subscribe<F>(&self, _author: ApiAuthor, _on_message: F) -> Result<()>
+    pub async fn subscribe<F>(&self, _author: ApiAuthor, _on_event: F) -> Result<()>
     where
-        F: FnMut(ApiMessage),
+        F: FnMut(ApiEvent),
     {
         Err(DiscordoError::TransportDisabled)
+    }
+
+    /// Kabari server bahwa kita sedang mengetik (disiarkan ke socket lain).
+    pub async fn send_typing(&self, channel_id: &str) -> Result<()> {
+        http_post(
+            &self.url(&format!("/channels/{channel_id}/typing")),
+            self.token.as_deref(),
+            &serde_json::json!({}),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// User yang sedang online (punya socket WS terbuka).
+    pub async fn presence(&self) -> Result<Vec<ApiAuthor>> {
+        let text = http_get(&self.url("/presence"), self.token.as_deref()).await?;
+        serde_json::from_str(&text).map_err(|e| DiscordoError::Parse(e.to_string()))
+    }
+
+    /// Cari isi pesan di semua channel.
+    pub async fn search(&self, query: &str) -> Result<Vec<ApiMessage>> {
+        let text = http_get(
+            &self.url(&format!("/search?q={}", urlencode(query))),
+            self.token.as_deref(),
+        )
+        .await?;
+        serde_json::from_str(&text).map_err(|e| DiscordoError::Parse(e.to_string()))
     }
 
     /// Simpan token hasil login untuk panggilan berikutnya.

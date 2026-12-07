@@ -30,6 +30,7 @@ pub fn ChatArea() -> Element {
         let _ = bridge::REV();
         let ch = ACTIVE_CHANNEL();
         let _ = bridge::client().switch_channel(&ch);
+        conn::clear_unread(&ch);
         let fresh = core_messages(&ch);
         // Reaksi belum ada di core: pertahankan toggle lokal saat re-seed.
         let prev = messages.peek().clone();
@@ -54,6 +55,11 @@ pub fn ChatArea() -> Element {
             sleep_ms(200).await;
             let _ = bridge::client().tick(bridge::now_ms());
             ticks = ticks.wrapping_add(1);
+            // Buang indikator "mengetik" yang kedaluwarsa.
+            if ticks % 5 == 0 {
+                let now = bridge::now_ms();
+                conn::TYPING.write().retain(|(_, _, at)| now - at < 5_000);
+            }
             if ticks % 15 == 0
                 && matches!(conn::MODE(), conn::Mode::Server | conn::Mode::P2p)
             {
@@ -111,6 +117,17 @@ pub fn ChatArea() -> Element {
                 msg.reactions.push(crate::models::Reaction { emoji, count: 1, me: true });
             }
         }
+    };
+
+    let typing_label = {
+        let now = bridge::now_ms();
+        let me_name = conn::USERNAME().unwrap_or_default();
+        let names: Vec<String> = conn::TYPING()
+            .into_iter()
+            .filter(|(c, a, at)| c == &channel_id && now - at < 5_000 && a != &me_name)
+            .map(|(_, a, _)| a)
+            .collect();
+        if names.is_empty() { String::new() } else { format!("{} sedang menulis…", names.join(", ")) }
     };
 
     let few = messages.read().len() <= 2;
@@ -258,12 +275,12 @@ pub fn ChatArea() -> Element {
                         onreact: toggle_reaction,
                     }
                 }
-                if TYPING() {
+                if !typing_label.is_empty() {
                     div { class: "flex items-center gap-2 px-2 py-2 text-[12px]", style: "color: var(--muted);",
                         span { class: "w-1.5 h-1.5 rounded-full animate-bounce", style: "background: var(--muted);" }
                         span { class: "w-1.5 h-1.5 rounded-full animate-bounce", style: "background: var(--muted); animation-delay: .12s;" }
                         span { class: "w-1.5 h-1.5 rounded-full animate-bounce", style: "background: var(--muted); animation-delay: .24s;" }
-                        "Discordo Bot sedang menulis…"
+                        "{typing_label}"
                     }
                 }
             }

@@ -25,7 +25,8 @@ use axum::{
 use discordo_protocol::{encode, Author, Request, Response as Event, WireMessage};
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast;
 
 pub use db::{Db, DbError};
@@ -35,12 +36,46 @@ pub struct AppState {
     pub db: Arc<Db>,
     pub events: broadcast::Sender<Event>,
     pub token: Option<String>,
+    /// user id -> (nama, jumlah socket terbuka).
+    presence: Arc<Mutex<HashMap<String, (String, usize)>>>,
 }
 
 impl AppState {
     pub fn new(db: Db, token: Option<String>) -> Self {
         let (events, _) = broadcast::channel(256);
-        Self { db: Arc::new(db), events, token }
+        Self { db: Arc::new(db), events, token, presence: Arc::new(Mutex::new(HashMap::new())) }
+    }
+
+    /// Tandai user online/offline; `true` hanya pada socket pertama/terakhir.
+    fn set_presence(&self, user: &Author, online: bool) -> bool {
+        let mut map = self.presence.lock().unwrap_or_else(|e| e.into_inner());
+        if online {
+            let slot = map.entry(user.id.clone()).or_insert((user.name.clone(), 0));
+            slot.1 += 1;
+            slot.1 == 1
+        } else {
+            match map.get_mut(&user.id) {
+                Some(slot) => {
+                    slot.1 = slot.1.saturating_sub(1);
+                    if slot.1 == 0 {
+                        map.remove(&user.id);
+                        true
+                    } else {
+                        false
+                    }
+                }
+                None => false,
+            }
+        }
+    }
+
+    fn online_users(&self) -> Vec<Author> {
+        self.presence
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .map(|(id, (name, _))| Author { id: id.clone(), name: name.clone() })
+            .collect()
     }
 
     pub fn store(
@@ -108,6 +143,9 @@ pub fn router(state: AppState) -> Router {
         .route("/keys", post(put_key))
         .route("/users/{name}/key", get(get_key))
         .route("/dm", get(list_dms).post(open_dm))
+        .route("/channels/{channel_id}/typing", post(typing))
+        .route("/presence", get(presence))
+        .route("/search", get(search_messages))
         .route("/ws", get(ws_upgrade));
 
     #[cfg(feature = "p2p")]
@@ -533,6 +571,52 @@ async fn post_message(
     Ok((StatusCode::CREATED, Json(PostResponse { message })))
 }
 
+#[derive(Deserialize)]
+struct SearchQuery {
+    q: String,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+/// `GET /search?q=halo` cari isi pesan di semua channel.
+async fn search_messages(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(params): Query<SearchQuery>,
+) -> Result<Json<Vec<WireMessage>>, ServerError> {
+    authorized(&state, &headers)?;
+    let q = params.q.trim();
+    if q.len() < 2 {
+        return Ok(Json(Vec::new()));
+    }
+    let limit = params.limit.unwrap_or(50).clamp(1, 100);
+    Ok(Json(state.db.search(q, limit)?))
+}
+
+/// `POST /channels/{id}/typing` menyiarkan indikator "sedang mengetik".
+async fn typing(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(channel_id): Path<String>,
+) -> Result<StatusCode, ServerError> {
+    authorized(&state, &headers)?;
+    let who = match session_user(&state, &headers)? {
+        Some(u) => Author { id: u.id, name: u.name },
+        None => Author { id: "u-anon".into(), name: "Anonim".into() },
+    };
+    let _ = state.events.send(Event::Typing { channel_id, author: who });
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `GET /presence` daftar user dengan socket WS terbuka.
+async fn presence(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<Author>>, ServerError> {
+    authorized(&state, &headers)?;
+    Ok(Json(state.online_users()))
+}
+
 async fn ws_upgrade(ws: WebSocketUpgrade, State(state): State<AppState>) -> impl IntoResponse {
     ws.on_upgrade(move |socket| handle_socket(socket, state))
 }
@@ -560,6 +644,9 @@ async fn handle_socket(socket: WebSocket, state: AppState) {
                                     message: format!("butuh versi {}", discordo_protocol::PROTOCOL_VERSION),
                                 }
                             } else {
+                                if state.set_presence(&who, true) {
+                                    let _ = state.events.send(Event::Presence { user: who.clone(), online: true });
+                                }
                                 author = Some(who);
                                 Event::Welcome { version: discordo_protocol::PROTOCOL_VERSION, seq: state.db.last_seq().unwrap_or(0) }
                             }
@@ -569,6 +656,11 @@ async fn handle_socket(socket: WebSocket, state: AppState) {
                             Ok(messages) => Event::History { channel_id, messages },
                             Err(e) => Event::Error { code: "db".into(), message: e.to_string() },
                         },
+                        Request::Typing { channel_id } => {
+                            let who = author.clone().unwrap_or(Author { id: "u-anon".into(), name: "Anonim".into() });
+                            let _ = state.events.send(Event::Typing { channel_id, author: who });
+                            Event::Pong
+                        }
                         Request::Send { channel_id, content } => {
                             let who = author.clone().unwrap_or(Author { id: "u-anon".into(), name: "Anonim".into() });
                             match state.store(&channel_id, &who, &content, None) {
@@ -594,6 +686,13 @@ async fn handle_socket(socket: WebSocket, state: AppState) {
                     }
                 }
             }
+        }
+    }
+
+    // Socket tertutup: lepas presence kalau ini socket terakhir milik user.
+    if let Some(who) = author {
+        if state.set_presence(&who, false) {
+            let _ = state.events.send(Event::Presence { user: who, online: false });
         }
     }
 }

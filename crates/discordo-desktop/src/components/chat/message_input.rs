@@ -2,6 +2,7 @@ use dioxus::prelude::*;
 
 use crate::components::Icon;
 use crate::toast;
+use crate::state::app_state::ACTIVE_CHANNEL;
 use crate::state::conn;
 
 /// `onsend` membawa (teks, url lampiran opsional).
@@ -118,7 +119,13 @@ pub fn MessageInput(channel_name: String, onsend: EventHandler<(String, Option<S
                         rows: "1",
                         placeholder: if uploading() { "Mengunggah…".to_string() } else { format!("Kirim pesan ke #{channel_name}") },
                         value: "{draft}",
-                        oninput: move |e| draft.set(e.value()),
+                        oninput: move |e| {
+                            draft.set(e.value());
+                            if !e.value().trim().is_empty() {
+                                let ch = ACTIVE_CHANNEL();
+                                spawn(async move { conn::notify_typing(&ch).await });
+                            }
+                        },
                         onkeydown: move |e| {
                             if e.key() == Key::Enter && !e.modifiers().shift() {
                                 e.prevent_default();

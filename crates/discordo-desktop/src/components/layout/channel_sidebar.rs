@@ -140,7 +140,7 @@ pub fn ChannelSidebar() -> Element {
                                             id: ch.id.clone(),
                                             name: ch.name.clone(),
                                             kind: ch.kind.clone(),
-                                            unread: ch.unread,
+                                            unread: conn::UNREAD().iter().find(|(id, _)| id == &ch.id).map(|(_, n)| *n).unwrap_or(ch.unread),
                                             active: ch.id == active_channel,
                                         }
                                     }

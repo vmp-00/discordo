@@ -28,6 +28,8 @@ pub enum Request {
     Hello { version: u16, author: Author },
     Fetch { channel_id: String, since: i64 },
     Send { channel_id: String, content: String },
+    /// Klien sedang mengetik di channel ini (tidak disimpan).
+    Typing { channel_id: String },
     Ping,
 }
 
@@ -38,6 +40,10 @@ pub enum Response {
     Welcome { version: u16, seq: i64 },
     History { channel_id: String, messages: Vec<WireMessage> },
     Message { message: WireMessage },
+    /// Ada yang mengetik; klien menampilkannya sebentar lalu membuang.
+    Typing { channel_id: String, author: Author },
+    /// Seseorang online/offline (dari socket WS).
+    Presence { user: Author, online: bool },
     Pong,
     Error { code: String, message: String },
 }

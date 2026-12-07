@@ -151,6 +151,31 @@ impl Db {
         Ok(out)
     }
 
+    /// Cari isi pesan (LIKE, tanpa case untuk ASCII) di semua channel.
+    pub fn search(&self, q: &str, limit: usize) -> Result<Vec<WireMessage>, DbError> {
+        let conn = self.conn.lock().expect("db lock");
+        let mut stmt = conn.prepare(
+            "SELECT seq, id, channel_id, author_id, author_name, content, attachment, sent_at
+             FROM messages WHERE content LIKE ?1 ORDER BY seq DESC LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![format!("%{q}%"), limit as i64], |row| {
+            Ok(WireMessage {
+                seq: row.get(0)?,
+                id: row.get(1)?,
+                channel_id: row.get(2)?,
+                author: Author { id: row.get(3)?, name: row.get(4)? },
+                content: row.get(5)?,
+                attachment: row.get(6)?,
+                sent_at: row.get(7)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
     pub fn last_seq(&self) -> Result<i64, DbError> {
         let conn = self.conn.lock().expect("db lock");
         let seq: Option<i64> = conn.query_row("SELECT MAX(seq) FROM messages", [], |r| r.get(0)).optional()?;
