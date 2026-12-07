@@ -1,83 +1,140 @@
-<table>
-  <tr>
-    <td width="120"><img src="icons/icon.png" alt="Discordo" width="96" /></td>
-    <td>
-      <h1>Discordo</h1>
-      <h3>An open source chat client for web, desktop, and Android. One codebase, 100% Rust.</h3>
-    </td>
-  </tr>
-</table>
+<div align="center">
 
-[Demo](https://vmp-00.github.io/discordo/) · [Releases](https://github.com/vmp-00/discordo/releases) · [License: MIT](LICENSE)
+<img src="icons/icon.png" alt="Discordo" width="96" />
+
+# Discordo
+
+**The open-source, lightweight Discord alternative built with 100% Rust.**
+
+**No Electron bloat. No paywalls. Privacy-first with E2EE & offline P2P support.**
+
+[![Release](https://github.com/vmp-00/discordo/actions/workflows/release.yml/badge.svg)](https://github.com/vmp-00/discordo/actions/workflows/release.yml)
+[![Latest release](https://img.shields.io/github/v/release/vmp-00/discordo?color=6366F1)](https://github.com/vmp-00/discordo/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-22C55E)](LICENSE)
+
+[Demo](https://vmp-00.github.io/discordo/) · [Download](https://github.com/vmp-00/discordo/releases/latest) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+
+</div>
 
 ![Discordo on Windows](docs/screenshot-desktop.png)
 
-## Status
+## Why Discordo?
 
-Discordo is used daily and still under active work. `discordo-core` owns state, models, crypto, and caching for every target: web through WASM, desktop through a WebView, Android through JNI. That layer is not allowed to touch `dioxus`, `web-sys`, or any UI library.
+| | Discordo | Electron chat apps |
+|---|---|---|
+| Runtime | one native binary, 4.5 MB portable | bundled Chromium and Node, 150 MB+ |
+| Memory at idle | tens of MB | hundreds of MB |
+| Direct messages | sealed on the client: X25519 + ChaCha20-Poly1305 | server reads everything |
+| Working offline | P2P over iroh QUIC, no server and no relay | needs a reachable server |
+| Platforms | web (WASM), Windows, Linux, macOS, Android from one `discordo-core` | one webview per platform |
+| Account | self-host, or none at all with Guest Demo | vendor account required |
 
-Shipped: a standalone Axum + SQLite server, server membership with `owner` / `admin` / `member` roles, end-to-end encrypted DMs using X25519 + ChaCha20-Poly1305 with typing indicators, offline P2P over iroh QUIC, and LiveKit voice tokens issued by the server.
+## Architecture
 
-In progress: real voice calls on every target, Linux and macOS desktop binaries in each release, a plugin API, headless mode, and an MCP server for agents.
+```mermaid
+flowchart LR
+  UI["discordo-desktop<br/>Dioxus 0.6 · WASM / WebView / JNI"] --> CORE["discordo-core<br/>state · models · crypto · cache"]
+  CORE --> GUEST["Guest Demo<br/>in memory, no backend"]
+  CORE --> SRV["discordo-server<br/>Axum · SQLite"] --> DB[("SQLite")]
+  CORE --> P2P["iroh QUIC<br/>ALPN discordo/p2p/1"]
+  SRV --> VOICE["LiveKit<br/>voice tokens"]
+```
+
+`discordo-core` is the single implementation of state, models, crypto, and caching. It is
+forbidden from importing `dioxus`, `web-sys`, or any UI crate, which is what lets the same
+logic run on WASM, a native WebView, and Android without a second code path. Every public
+function returns `Result<T, DiscordoError>`; no `unwrap()` or `panic!` on I/O and network
+paths.
+
+## Status & Roadmap
+
+Shipped and used daily:
+
+- Standalone server: Axum + SQLite, REST + WebSocket, Argon2id auth, optional Bearer token
+- Server membership with `owner` / `admin` / `member` roles enforced server-side
+- End-to-end encrypted DMs with X25519 + ChaCha20-Poly1305 and typing indicators
+- Offline P2P over iroh QUIC, no server and no relay
+- LiveKit voice tokens issued by the server, simulated voice without credentials
+- Three themes (`MidnightOled`, `FrostedGlass`, `SoftNord`), command palette, mobile layout
+- Release pipeline publishing Windows installer, portable exe, Android APK and AAB, server
+  binaries for Linux and Windows, and the WASM demo
+
+Next:
+
+- [ ] Real voice calls on every target, with LiveKit credentials documented end to end
+- [ ] Desktop binaries for Linux (`.AppImage`, `.deb`) and macOS (`.dmg`) in each release
+- [ ] Release-signed APK, so updates install over the previous version
+- [ ] Plugin API and first-class third-party plugins
+- [ ] Headless mode for automation and batch work
+- [ ] MCP server, so agents can drive Discordo
+
+## Quickstart
+
+Run the server, then the desktop client:
+
+```bash
+cargo run -p discordo-server
+```
+
+```bash
+cd crates/discordo-desktop && dx serve --platform desktop
+```
+
+Prerequisites: Rust stable and the Dioxus CLI 0.6. `npm install && npm run css` is needed
+once before the first `dx` run, because Tailwind compiles `assets/styles.css`.
+
+```bash
+rustup update stable
+cargo install dioxus-cli --version "^0.6" --locked
+npm install && npm run css
+```
+
+Swap `--platform desktop` for `web` to serve in a browser, or use
+`dx bundle --platform android --release` with JDK 17, the SDK, and NDK 26. No backend at
+all? Open the app and pick Guest Demo.
 
 ## Download
 
-Releases ship the Windows app, an Android APK, and server binaries. No Rust, Node, or extra runtime required: the portable build is 4.5 MB, the APK is 9 MB, servers are 5 to 9 MB. The Windows installer is 251 MB.
+Prebuilt binaries live in [Releases](https://github.com/vmp-00/discordo/releases/latest).
+Nothing else needs to be installed: the portable build is 4.5 MB, the APK is 9 MB, and
+server binaries are 5 to 9 MB. The Windows installer is 251 MB.
 
-On Windows, one line in PowerShell installs the portable build to `%LOCALAPPDATA%\Discordo` and adds it to your PATH:
+Windows, one line in PowerShell installs the portable build to `%LOCALAPPDATA%\Discordo`
+and adds it to your PATH:
 
 ```powershell
 irm https://raw.githubusercontent.com/vmp-00/discordo/main/install.ps1 | iex
 ```
 
-On Linux the same script pulls a binary from the latest release into `~/.local/bin`. With no argument it installs the server; name an asset to install something else:
+Linux, the same script pulls a binary from the latest release into `~/.local/bin`. With no
+argument it installs the server; name an asset to install something else:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/vmp-00/discordo/main/install.sh | sh
 ```
 
-Android has no user-facing shell, so the APK is installed through the system or over ADB:
+Android has no user-facing shell, so the APK goes through the system installer or ADB:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/vmp-00/discordo/main/install.sh | sh -s app-debug.apk
 adb install -r ~/.local/bin/app-debug.apk
 ```
 
-There are no desktop binaries for Linux or macOS yet. Build from source, see Development below.
+## Server configuration
 
-## Development
+The server binds `127.0.0.1:8080` by default.
 
-Install Rust stable and the Dioxus CLI 0.6. `dx` handles serving, building, and bundling all three platforms.
-
-```bash
-rustup update stable
-cargo install dioxus-cli --version "^0.6" --locked
-```
-
-From the repo root, prepare the CSS and start the client:
-
-```bash
-npm install && npm run css
-cd crates/discordo-desktop && dx serve --platform web
-```
-
-Swap `--platform web` for `desktop` to get a native window. Android needs JDK 17, the SDK, and NDK 26, then:
-
-```bash
-dx bundle --platform android --release
-```
-
-The server runs on its own, without the client:
-
-```bash
-cargo run -p discordo-server --features p2p
-```
-
-It binds `127.0.0.1:8080` by default. Configure it with `DISCORDO_ADDR`, `DISCORDO_DB`, `DISCORDO_TOKEN`, `DISCORDO_P2P=0` to disable P2P, and `DISCORDO_LIVEKIT_URL` with `_KEY` and `_SECRET` for real voice.
+| Variable | Purpose |
+|---|---|
+| `DISCORDO_ADDR` | bind address, for example `0.0.0.0:8080` |
+| `DISCORDO_DB` | SQLite file path |
+| `DISCORDO_TOKEN` | require a Bearer token on every request |
+| `DISCORDO_P2P=0` | disable the P2P node |
+| `DISCORDO_LIVEKIT_URL`, `_KEY`, `_SECRET` | issue real LiveKit voice tokens |
 
 ## Contributing
 
-Issues and pull requests are welcome. Run these three gates before sending a PR:
+Issues and pull requests are welcome. Three gates before a PR:
 
 ```bash
 cargo fmt --all
@@ -85,7 +142,8 @@ cargo clippy --all-targets -- -D warnings
 cargo test -p discordo-core -p discordo-server --features p2p
 ```
 
-Every public function returns `Result<T, DiscordoError>`; no `unwrap()` or `panic!` on I/O and network paths. Read [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), and [SECURITY.md](SECURITY.md).
+Read [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), and
+[SECURITY.md](SECURITY.md) before you start.
 
 ## License
 

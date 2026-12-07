@@ -34,6 +34,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: discordo-windows
+          if-no-files-found: error
           path: dist/*
 
   build-server:
@@ -64,6 +65,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: server-${{ matrix.os }}
+          if-no-files-found: error
           path: dist/*
 
   build-android:
@@ -125,6 +127,9 @@ jobs:
 
   release:
     needs: [build-windows, build-server, build-android, build-web]
+    # workflow_dispatch hanya membangun artefak; rilis butuh tag supaya
+    # action-gh-release punya tag_name dan tidak membuat tag liar.
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -134,4 +139,6 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           files: artifacts/**/*
+          fail_on_unmatched_files: true
           generate_release_notes: true
+
