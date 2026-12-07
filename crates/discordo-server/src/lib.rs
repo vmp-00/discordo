@@ -5,19 +5,21 @@
 //! ```
 //! Set `DISCORDO_TOKEN` untuk mewajibkan `Authorization: Bearer <token>`.
 
+pub mod auth;
 pub mod db;
 
 #[cfg(feature = "p2p")]
 pub mod p2p;
 
 use axum::{
+    body::Body,
     extract::{
         ws::{Message as WsMessage, WebSocket, WebSocketUpgrade},
-        Path, Query, State,
+        FromRequest, Multipart, Path, Query, Request as HttpRequest, State,
     },
-    http::{HeaderMap, StatusCode},
+    http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
     Json, Router,
 };
 use discordo_protocol::{encode, Author, Request, Response as Event, WireMessage};
@@ -65,8 +67,12 @@ pub enum ServerError {
     BadRequest(&'static str),
     #[error("unauthorized")]
     Unauthorized,
+    #[error("{0}")]
+    Conflict(&'static str),
     #[error("tidak ada peer P2P aktif")]
     NoP2p,
+    #[error("peer: {0}")]
+    Peer(String),
 }
 
 impl IntoResponse for ServerError {
@@ -74,7 +80,9 @@ impl IntoResponse for ServerError {
         let code = match self {
             ServerError::BadRequest(_) => StatusCode::BAD_REQUEST,
             ServerError::Unauthorized => StatusCode::UNAUTHORIZED,
+            ServerError::Conflict(_) => StatusCode::CONFLICT,
             ServerError::NoP2p => StatusCode::SERVICE_UNAVAILABLE,
+            ServerError::Peer(_) => StatusCode::BAD_GATEWAY,
             ServerError::Db(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
         (code, Json(serde_json::json!({ "error": self.to_string() }))).into_response()
@@ -84,26 +92,54 @@ impl IntoResponse for ServerError {
 pub fn router(state: AppState) -> Router {
     let api = Router::new()
         .route("/health", get(health))
+        .route("/auth/register", post(register))
+        .route("/auth/login", post(login))
+        .route("/servers", get(list_servers).post(create_server))
+        .route("/servers/{server_id}/channels", post(create_channel))
+        .route("/upload", post(upload))
+        .route("/files/{name}", get(serve_file))
         .route("/channels/{channel_id}/messages", get(list_messages).post(post_message))
         .route("/ws", get(ws_upgrade));
 
     #[cfg(feature = "p2p")]
-    let api = api.route("/p2p/ticket", get(p2p_ticket));
+    let api = api
+        .route("/p2p/ticket", get(p2p_ticket))
+        .route("/p2p/join", post(p2p_join));
 
     api.with_state(state)
 }
 
-fn authorized(state: &AppState, headers: &HeaderMap) -> Result<(), ServerError> {
-    let Some(expected) = &state.token else { return Ok(()) };
-    let given = headers
+fn bearer(headers: &HeaderMap) -> &str {
+    headers
         .get("authorization")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
-        .unwrap_or_default();
-    if given == expected {
+        .unwrap_or_default()
+}
+
+fn authorized(state: &AppState, headers: &HeaderMap) -> Result<(), ServerError> {
+    let Some(expected) = &state.token else { return Ok(()) };
+    let given = bearer(headers);
+    if given == expected || state.db.user_by_token(given).ok().flatten().is_some() {
         Ok(())
     } else {
         Err(ServerError::Unauthorized)
+    }
+}
+
+/// User dari token sesi; kalau server tanpa token, siapa pun boleh (single-user lokal).
+fn session_user(state: &AppState, headers: &HeaderMap) -> Result<Option<db::UserRow>, ServerError> {
+    let given = bearer(headers);
+    if given.is_empty() {
+        return match &state.token {
+            Some(_) => Err(ServerError::Unauthorized),
+            None => Ok(None),
+        };
+    }
+    match state.db.user_by_token(given)? {
+        Some(user) => Ok(Some(user)),
+        None if state.token.as_deref() == Some(given) => Ok(None),
+        None => Err(ServerError::Unauthorized),
     }
 }
 
@@ -113,6 +149,240 @@ async fn health(State(state): State<AppState>) -> Json<serde_json::Value> {
         "protocol": discordo_protocol::PROTOCOL_VERSION,
         "last_seq": state.db.last_seq().unwrap_or(0),
     }))
+}
+
+// ------------------------------------------------------------- auth
+#[derive(Debug, Deserialize)]
+struct Creds {
+    username: String,
+    password: String,
+}
+
+#[derive(Debug, Serialize)]
+struct UserOut {
+    id: String,
+    name: String,
+}
+
+#[derive(Debug, Serialize)]
+struct AuthOk {
+    token: String,
+    user: UserOut,
+}
+
+fn check_creds(c: &Creds) -> Result<String, ServerError> {
+    let name = c.username.trim().to_string();
+    let ok_name = (3..=32).contains(&name.len())
+        && name.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-');
+    if !ok_name {
+        return Err(ServerError::BadRequest("username 3-32 karakter: huruf, angka, _ atau -"));
+    }
+    if c.password.len() < 8 {
+        return Err(ServerError::BadRequest("password minimal 8 karakter"));
+    }
+    Ok(name)
+}
+
+async fn register(
+    State(state): State<AppState>,
+    Json(creds): Json<Creds>,
+) -> Result<Json<AuthOk>, ServerError> {
+    let name = check_creds(&creds)?;
+    if state.db.user_by_name(&name)?.is_some() {
+        return Err(ServerError::Conflict("username sudah dipakai"));
+    }
+    let hash = auth::hash(&creds.password).map_err(|_| ServerError::BadRequest("hash gagal"))?;
+    let user = state.db.create_user(&name, &hash)?;
+    let token = uuid::Uuid::new_v4().to_string();
+    state.db.create_session(&token, &user.id)?;
+    Ok(Json(AuthOk { token, user: UserOut { id: user.id, name: user.name } }))
+}
+
+async fn login(
+    State(state): State<AppState>,
+    Json(creds): Json<Creds>,
+) -> Result<Json<AuthOk>, ServerError> {
+    let name = creds.username.trim().to_string();
+    let user = state
+        .db
+        .user_by_name(&name)?
+        .ok_or(ServerError::Unauthorized)?;
+    if !auth::verify(&creds.password, &user.pass_hash) {
+        return Err(ServerError::Unauthorized);
+    }
+    let token = uuid::Uuid::new_v4().to_string();
+    state.db.create_session(&token, &user.id)?;
+    Ok(Json(AuthOk { token, user: UserOut { id: user.id, name: user.name } }))
+}
+
+// ---------------------------------------------------------- servers
+#[derive(Debug, Serialize)]
+struct ChannelOut {
+    id: String,
+    name: String,
+    kind: String,
+}
+
+#[derive(Debug, Serialize)]
+struct ServerOut {
+    id: String,
+    name: String,
+    channels: Vec<ChannelOut>,
+}
+
+fn to_out(list: Vec<(db::ServerRow, Vec<db::ChannelRow>)>) -> Vec<ServerOut> {
+    list.into_iter()
+        .map(|(s, chans)| ServerOut {
+            id: s.id,
+            name: s.name,
+            channels: chans
+                .into_iter()
+                .map(|c| ChannelOut { id: c.id, name: c.name, kind: c.kind })
+                .collect(),
+        })
+        .collect()
+}
+
+async fn list_servers(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<ServerOut>>, ServerError> {
+    let user = session_user(&state, &headers)?;
+    let owner = user.map(|u| u.id).unwrap_or_else(|| "lokal".to_string());
+    Ok(Json(to_out(state.db.servers_for(&owner)?)))
+}
+
+#[derive(Debug, Deserialize)]
+struct NameBody {
+    name: String,
+}
+
+async fn create_server(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<NameBody>,
+) -> Result<(StatusCode, Json<ServerOut>), ServerError> {
+    let user = session_user(&state, &headers)?;
+    let name = body.name.trim();
+    if name.is_empty() || name.len() > 64 {
+        return Err(ServerError::BadRequest("nama server 1-64 karakter"));
+    }
+    let owner = user.map(|u| u.id).unwrap_or_else(|| "lokal".to_string());
+    let server = state.db.create_server(&owner, name)?;
+    let list = state.db.servers_for(&owner)?;
+    let out = to_out(list).into_iter().find(|s| s.id == server.id);
+    match out {
+        Some(s) => Ok((StatusCode::CREATED, Json(s))),
+        None => Err(ServerError::BadRequest("server hilang setelah dibuat")),
+    }
+}
+
+async fn create_channel(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(server_id): Path<String>,
+    Json(body): Json<NameBody>,
+) -> Result<(StatusCode, Json<ChannelOut>), ServerError> {
+    session_user(&state, &headers)?;
+    let name = body.name.trim();
+    if name.is_empty() || name.len() > 64 {
+        return Err(ServerError::BadRequest("nama channel 1-64 karakter"));
+    }
+    let channel = state.db.create_channel(&server_id, name, "text")?;
+    Ok((
+        StatusCode::CREATED,
+        Json(ChannelOut { id: channel.id, name: channel.name, kind: channel.kind }),
+    ))
+}
+
+// ------------------------------------------------------------ upload
+fn store_upload(
+    state: &AppState,
+    original: &str,
+    mime: &str,
+    body: &[u8],
+) -> Result<Json<serde_json::Value>, ServerError> {
+    if body.is_empty() || body.len() > 8 * 1024 * 1024 {
+        return Err(ServerError::BadRequest("ukuran file 1 B - 8 MB"));
+    }
+    let ext: String = original
+        .rsplit('.')
+        .next()
+        .filter(|e| e.len() <= 8 && e.chars().all(|c| c.is_ascii_alphanumeric()))
+        .unwrap_or("bin")
+        .to_lowercase();
+    let name = format!("{}.{}", uuid::Uuid::new_v4().simple(), ext);
+    state.db.save_file(&name, mime, body)?;
+    Ok(Json(serde_json::json!({
+        "url": format!("/files/{name}"),
+        "mime": mime,
+        "size": body.len(),
+    })))
+}
+
+/// Menerima `multipart/form-data` (field `file`) atau badan mentah +
+/// `X-Filename` (klien Rust memakai jalur kedua: tanpa boundary).
+async fn upload(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    req: HttpRequest,
+) -> Result<Json<serde_json::Value>, ServerError> {
+    authorized(&state, &headers)?;
+    let mime = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("application/octet-stream")
+        .to_string();
+
+    if mime.starts_with("multipart/form-data") {
+        let mut multipart = Multipart::from_request(req, &state)
+            .await
+            .map_err(|_| ServerError::BadRequest("multipart rusak"))?;
+        while let Some(field) = multipart
+            .next_field()
+            .await
+            .map_err(|_| ServerError::BadRequest("multipart rusak"))?
+        {
+            if field.name() != Some("file") {
+                continue;
+            }
+            let field_mime = field
+                .content_type()
+                .map(|m| m.to_string())
+                .unwrap_or_else(|| "application/octet-stream".to_string());
+            let original = field.file_name().unwrap_or("file").to_string();
+            let body = field
+                .bytes()
+                .await
+                .map_err(|_| ServerError::BadRequest("gagal baca file"))?;
+            return store_upload(&state, &original, &field_mime, &body);
+        }
+        return Err(ServerError::BadRequest("field 'file' tidak ditemukan"));
+    }
+
+    let original = headers
+        .get("x-filename")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("file")
+        .to_string();
+    let body = axum::body::to_bytes(req.into_body(), 8 * 1024 * 1024)
+        .await
+        .map_err(|_| ServerError::BadRequest("gagal baca file"))?;
+    store_upload(&state, &original, &mime, &body)
+}
+
+async fn serve_file(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> Result<Response, ServerError> {
+    match state.db.get_file(&name)? {
+        Some((mime, body)) => Ok(Response::builder()
+            .header(header::CONTENT_TYPE, mime)
+            .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
+            .body(Body::from(body))
+            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())),
+        None => Err(ServerError::BadRequest("file tidak ada")),
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -224,6 +494,32 @@ async fn handle_socket(socket: WebSocket, state: AppState) {
 async fn p2p_ticket() -> Result<Json<serde_json::Value>, ServerError> {
     let ticket = p2p::local_ticket().ok_or(ServerError::NoP2p)?;
     Ok(Json(serde_json::json!({ "ticket": ticket })))
+}
+
+#[derive(Deserialize)]
+struct JoinBody {
+    ticket: String,
+    channel_id: String,
+    #[serde(default)]
+    since: i64,
+}
+
+/// Ambil riwayat dari peer lewat ticket; klien yang menggabungkan ke state-nya.
+#[cfg(feature = "p2p")]
+async fn p2p_join(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<JoinBody>,
+) -> Result<Json<serde_json::Value>, ServerError> {
+    authorized(&state, &headers)?;
+    let messages = p2p::fetch_from_ticket(&body.ticket, &body.channel_id, body.since)
+        .await
+        .map_err(|e| ServerError::Peer(e.to_string()))?;
+    Ok(Json(serde_json::json!({
+        "channel_id": body.channel_id,
+        "count": messages.len(),
+        "messages": messages,
+    })))
 }
 
 pub fn now_ms() -> i64 {

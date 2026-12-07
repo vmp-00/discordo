@@ -1,0 +1,376 @@
+//! Klien REST `discordo-server` (auth, server/channel, pesan, upload, ticket P2P).
+//!
+//! - Native (desktop/android): `reqwest`, feature `native-net`
+//! - Web (WASM): `gloo-net`, feature `web-net`
+//!
+//! Tanpa fitur transport, semua panggilan mengembalikan
+//! [`DiscordoError::TransportDisabled`] (Guest Demo Mode tetap jalan).
+
+use crate::error::{DiscordoError, Result};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ApiSession {
+    pub token: String,
+    pub user_id: String,
+    pub username: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ApiChannel {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub kind: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ApiServer {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub channels: Vec<ApiChannel>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct ApiMessage {
+    pub id: String,
+    pub channel_id: String,
+    pub author: ApiAuthor,
+    pub content: String,
+    #[serde(default)]
+    pub attachment: Option<String>,
+    #[serde(default)]
+    pub sent_at: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ApiAuthor {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Deserialize)]
+struct AuthOk {
+    token: String,
+    user: ApiAuthor,
+}
+
+#[derive(Deserialize)]
+struct UploadOk {
+    url: String,
+}
+
+#[derive(Deserialize)]
+struct TicketOk {
+    ticket: String,
+}
+
+/// Klien untuk satu URL server (mis. `http://127.0.0.1:8080`).
+#[derive(Clone, Debug)]
+pub struct ServerApi {
+    base: String,
+    token: Option<String>,
+}
+
+impl ServerApi {
+    /// Validasi + normalisasi URL (hanya http/https, tanpa `/` di ujung).
+    pub fn new(base: &str, token: Option<String>) -> Result<Self> {
+        let base = base.trim().trim_end_matches('/').to_string();
+        let ok = (base.starts_with("http://") || base.starts_with("https://")) && base.len() > 8;
+        if !ok {
+            return Err(DiscordoError::InvalidInput(
+                "URL server harus diawali http:// atau https://".into(),
+            ));
+        }
+        Ok(Self {
+            base,
+            token: token.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()),
+        })
+    }
+
+    pub fn base(&self) -> &str {
+        &self.base
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("{}{}", self.base, path)
+    }
+
+    fn with_token(self, token: &str) -> Self {
+        Self { token: Some(token.to_string()), ..self }
+    }
+
+    /// `GET /health`; error kalau server tidak menjawab 2xx.
+    pub async fn health(&self) -> Result<i64> {
+        let text = http_get(&self.url("/health"), self.token.as_deref()).await?;
+        let value: serde_json::Value =
+            serde_json::from_str(&text).map_err(|e| DiscordoError::Parse(e.to_string()))?;
+        Ok(value.get("last_seq").and_then(|v| v.as_i64()).unwrap_or(0))
+    }
+
+    pub async fn register(&self, username: &str, password: &str) -> Result<ApiSession> {
+        let body = serde_json::json!({ "username": username, "password": password });
+        let text = http_post(&self.url("/auth/register"), None, &body).await?;
+        parse_session(&text, username)
+    }
+
+    pub async fn login(&self, username: &str, password: &str) -> Result<ApiSession> {
+        let body = serde_json::json!({ "username": username, "password": password });
+        let text = http_post(&self.url("/auth/login"), None, &body).await?;
+        parse_session(&text, username)
+    }
+
+    pub async fn servers(&self) -> Result<Vec<ApiServer>> {
+        let text = http_get(&self.url("/servers"), self.token.as_deref()).await?;
+        serde_json::from_str(&text).map_err(|e| DiscordoError::Parse(e.to_string()))
+    }
+
+    pub async fn create_server(&self, name: &str) -> Result<ApiServer> {
+        let body = serde_json::json!({ "name": name });
+        let text = http_post(&self.url("/servers"), self.token.as_deref(), &body).await?;
+        serde_json::from_str(&text).map_err(|e| DiscordoError::Parse(e.to_string()))
+    }
+
+    pub async fn create_channel(&self, server_id: &str, name: &str) -> Result<ApiChannel> {
+        let body = serde_json::json!({ "name": name });
+        let text = http_post(
+            &self.url(&format!("/servers/{server_id}/channels")),
+            self.token.as_deref(),
+            &body,
+        )
+        .await?;
+        serde_json::from_str(&text).map_err(|e| DiscordoError::Parse(e.to_string()))
+    }
+
+    /// Riwayat pesan; `since` 0 = semua.
+    pub async fn messages(&self, channel_id: &str, since: i64) -> Result<Vec<ApiMessage>> {
+        let text = http_get(
+            &self.url(&format!("/channels/{channel_id}/messages?since={since}")),
+            self.token.as_deref(),
+        )
+        .await?;
+        serde_json::from_str(&text).map_err(|e| DiscordoError::Parse(e.to_string()))
+    }
+
+    pub async fn send_message(&self, channel_id: &str, content: &str) -> Result<ApiMessage> {
+        let body = serde_json::json!({ "content": content });
+        let text = http_post(
+            &self.url(&format!("/channels/{channel_id}/messages")),
+            self.token.as_deref(),
+            &body,
+        )
+        .await?;
+        serde_json::from_str(&text).map_err(|e| DiscordoError::Parse(e.to_string()))
+    }
+
+    /// Upload mentah (server juga menerima multipart dari klien lain).
+    pub async fn upload(&self, filename: &str, mime: &str, bytes: Vec<u8>) -> Result<String> {
+        let text = http_post_file(
+            &self.url("/upload"),
+            self.token.as_deref(),
+            filename,
+            mime,
+            bytes,
+        )
+        .await?;
+        let ok: UploadOk =
+            serde_json::from_str(&text).map_err(|e| DiscordoError::Parse(e.to_string()))?;
+        Ok(ok.url)
+    }
+
+    /// Ticket P2P milik server ini (mode `iroh`).
+    pub async fn ticket(&self) -> Result<String> {
+        let text = http_get(&self.url("/p2p/ticket"), self.token.as_deref()).await?;
+        let ok: TicketOk =
+            serde_json::from_str(&text).map_err(|e| DiscordoError::Parse(e.to_string()))?;
+        Ok(ok.ticket)
+    }
+
+    /// Tarik riwayat dari peer lewat ticket (server yang mem-proxy koneksi iroh).
+    pub async fn p2p_join(&self, ticket: &str, channel_id: &str) -> Result<Vec<ApiMessage>> {
+        let body = serde_json::json!({ "ticket": ticket, "channel_id": channel_id, "since": 0 });
+        let text = http_post(&self.url("/p2p/join"), self.token.as_deref(), &body).await?;
+        let value: serde_json::Value =
+            serde_json::from_str(&text).map_err(|e| DiscordoError::Parse(e.to_string()))?;
+        let list = value
+            .get("messages")
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!([]));
+        serde_json::from_value(list).map_err(|e| DiscordoError::Parse(e.to_string()))
+    }
+
+    /// Simpan token hasil login untuk panggilan berikutnya.
+    pub fn authed(&self, token: &str) -> Self {
+        self.clone().with_token(token)
+    }
+}
+
+fn parse_session(text: &str, fallback_name: &str) -> Result<ApiSession> {
+    let ok: AuthOk = serde_json::from_str(text).map_err(|e| DiscordoError::Parse(e.to_string()))?;
+    Ok(ApiSession {
+        token: ok.token,
+        user_id: ok.user.id,
+        username: if ok.user.name.is_empty() {
+            fallback_name.to_string()
+        } else {
+            ok.user.name
+        },
+    })
+}
+
+// ---------------- transport: native ----------------
+#[cfg(all(feature = "native-net", not(target_arch = "wasm32")))]
+async fn http_get(url: &str, token: Option<&str>) -> Result<String> {
+    let mut req = reqwest::Client::new().get(url);
+    if let Some(t) = token {
+        req = req.header("Authorization", format!("Bearer {t}"));
+    }
+    finish(req.send().await.map_err(|e| DiscordoError::Transport(e.to_string()))?).await
+}
+
+#[cfg(all(feature = "native-net", not(target_arch = "wasm32")))]
+async fn http_post(url: &str, token: Option<&str>, body: &serde_json::Value) -> Result<String> {
+    let mut req = reqwest::Client::new().post(url).json(body);
+    if let Some(t) = token {
+        req = req.header("Authorization", format!("Bearer {t}"));
+    }
+    finish(req.send().await.map_err(|e| DiscordoError::Transport(e.to_string()))?).await
+}
+
+#[cfg(all(feature = "native-net", not(target_arch = "wasm32")))]
+async fn http_post_file(
+    url: &str,
+    token: Option<&str>,
+    filename: &str,
+    mime: &str,
+    bytes: Vec<u8>,
+) -> Result<String> {
+    let mut req = reqwest::Client::new()
+        .post(url)
+        .header("Content-Type", mime)
+        .header("X-Filename", filename)
+        .body(bytes);
+    if let Some(t) = token {
+        req = req.header("Authorization", format!("Bearer {t}"));
+    }
+    finish(req.send().await.map_err(|e| DiscordoError::Transport(e.to_string()))?).await
+}
+
+#[cfg(all(feature = "native-net", not(target_arch = "wasm32")))]
+async fn finish(resp: reqwest::Response) -> Result<String> {
+    let status = resp.status();
+    let text = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(DiscordoError::Transport(format!("HTTP {status}: {text}")));
+    }
+    Ok(text)
+}
+
+// ---------------- transport: web ----------------
+#[cfg(all(feature = "web-net", target_arch = "wasm32"))]
+async fn http_get(url: &str, token: Option<&str>) -> Result<String> {
+    let mut req = gloo_net::http::Request::get(url);
+    if let Some(t) = token {
+        req = req.header("Authorization", &format!("Bearer {t}"));
+    }
+    web_finish(req.send().await.map_err(|e| DiscordoError::Transport(e.to_string()))?).await
+}
+
+#[cfg(all(feature = "web-net", target_arch = "wasm32"))]
+async fn http_post(url: &str, token: Option<&str>, body: &serde_json::Value) -> Result<String> {
+    let payload = serde_json::to_string(body).map_err(|e| DiscordoError::Parse(e.to_string()))?;
+    let mut req = gloo_net::http::Request::post(url).header("Content-Type", "application/json");
+    if let Some(t) = token {
+        req = req.header("Authorization", &format!("Bearer {t}"));
+    }
+    let resp = req
+        .body(payload)
+        .map_err(|e| DiscordoError::Transport(e.to_string()))?
+        .send()
+        .await
+        .map_err(|e| DiscordoError::Transport(e.to_string()))?;
+    web_finish(resp).await
+}
+
+#[cfg(all(feature = "web-net", target_arch = "wasm32"))]
+async fn http_post_file(
+    url: &str,
+    token: Option<&str>,
+    filename: &str,
+    mime: &str,
+    bytes: Vec<u8>,
+) -> Result<String> {
+    let mut req = gloo_net::http::Request::post(url)
+        .header("Content-Type", mime)
+        .header("X-Filename", filename);
+    if let Some(t) = token {
+        req = req.header("Authorization", &format!("Bearer {t}"));
+    }
+    let resp = req
+        .body(bytes)
+        .map_err(|e| DiscordoError::Transport(e.to_string()))?
+        .send()
+        .await
+        .map_err(|e| DiscordoError::Transport(e.to_string()))?;
+    web_finish(resp).await
+}
+
+#[cfg(all(feature = "web-net", target_arch = "wasm32"))]
+async fn web_finish(resp: gloo_net::http::Response) -> Result<String> {
+    let status = resp.status();
+    let text = resp.text().await.unwrap_or_default();
+    if !(200..300).contains(&status) {
+        return Err(DiscordoError::Transport(format!("HTTP {status}: {text}")));
+    }
+    Ok(text)
+}
+
+// ---------------- transport: tidak aktif ----------------
+#[cfg(not(any(
+    all(feature = "native-net", not(target_arch = "wasm32")),
+    all(feature = "web-net", target_arch = "wasm32")
+)))]
+async fn http_get(_url: &str, _token: Option<&str>) -> Result<String> {
+    Err(DiscordoError::TransportDisabled)
+}
+
+#[cfg(not(any(
+    all(feature = "native-net", not(target_arch = "wasm32")),
+    all(feature = "web-net", target_arch = "wasm32")
+)))]
+async fn http_post(_url: &str, _token: Option<&str>, _body: &serde_json::Value) -> Result<String> {
+    Err(DiscordoError::TransportDisabled)
+}
+
+#[cfg(not(any(
+    all(feature = "native-net", not(target_arch = "wasm32")),
+    all(feature = "web-net", target_arch = "wasm32")
+)))]
+async fn http_post_file(
+    _url: &str,
+    _token: Option<&str>,
+    _filename: &str,
+    _mime: &str,
+    _bytes: Vec<u8>,
+) -> Result<String> {
+    Err(DiscordoError::TransportDisabled)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_url_without_scheme() {
+        assert!(ServerApi::new("127.0.0.1:8080", None).is_err());
+        assert!(ServerApi::new("ftp://x", None).is_err());
+    }
+
+    #[test]
+    fn trims_trailing_slash_and_blank_token() {
+        let api = ServerApi::new(" http://127.0.0.1:8080/ ", Some("  ".into())).unwrap();
+        assert_eq!(api.base(), "http://127.0.0.1:8080");
+        assert!(api.token.is_none());
+    }
+}

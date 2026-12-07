@@ -3,14 +3,15 @@ use dioxus::prelude::*;
 use crate::components::{Avatar, Icon};
 use crate::models::{Presence, Profile};
 use crate::state::app_state::*;
+use crate::state::data;
 use crate::state::mock_data;
 
 #[component]
 pub fn MemberSidebar() -> Element {
     let server_idx = ACTIVE_SERVER();
-    let servers = mock_data::servers();
+    let servers = data::servers();
     let server_id = servers.get(server_idx).map(|s| s.id.clone()).unwrap_or_default();
-    let members = mock_data::members(&server_id);
+    let members = data::members(&server_id);
 
     let online: Vec<Profile> = members
         .iter()

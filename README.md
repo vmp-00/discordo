@@ -2,7 +2,7 @@
 
 Chat ala Discord, **100% Rust** (Dioxus 0.6) · satu codebase untuk Web (WASM), Windows (`.exe`/`.msi`), Linux, macOS dan Android (`.apk`).
 
-![Rust](https://img.shields.io/badge/Rust-2021-orange) ![Dioxus](https://img.shields.io/badge/Dioxus-0.6-6366F1) ![Tailwind](https://img.shields.io/badge/Tailwind-4-22D3EE) ![lisensi](https://img.shields.io/badge/lisensi-MIT-22C55E) ![rilis](https://img.shields.io/github/v/release/vmp-00/discordo)
+[![CI](https://github.com/vmp-00/discordo/actions/workflows/release.yml/badge.svg)](https://github.com/vmp-00/discordo/actions/workflows/release.yml) [![Lisensi MIT](https://img.shields.io/badge/lisensi-MIT-22C55E)](LICENSE) [![Rust](https://img.shields.io/badge/Rust-1.80%2B-orange)](https://www.rust-lang.org) [![Demo](https://img.shields.io/badge/demo-live-6366F1)](https://vmp-00.github.io/discordo/) [![Rilis](https://img.shields.io/github/v/release/vmp-00/discordo)](https://github.com/vmp-00/discordo/releases)
 
 **[Demo langsung (WASM)](https://vmp-00.github.io/discordo/)** · tanpa install, tanpa backend.
 **[Unduh rilis v0.1.0](https://github.com/vmp-00/discordo/releases/tag/v0.1.0)** · installer Windows (`.exe`, `.msi`) + portable.
@@ -20,6 +20,51 @@ Chat ala Discord, **100% Rust** (Dioxus 0.6) · satu codebase untuk Web (WASM), 
 | Target | `discordo-core` murni + `discordo-desktop`, tiga target: WASM · Windows · Android | biasanya web/desktop terpisah |
 
 Tanpa `unsafe`, tanpa framework JS, tanpa bundler: Dioxus meng-compile `rsx!` langsung jadi renderer DOM/native.
+
+## Arsitektur
+
+```mermaid
+flowchart TB
+  subgraph Klien
+    UI["discordo-desktop<br/>Dioxus 0.6 rsx!"]
+    CORE["discordo-core<br/>state · models · crypto · cache"]
+    UI --> CORE
+  end
+
+  CORE -->|"Guest Demo"| MEM["state di memori<br/>tanpa jaringan"]
+  CORE -->|"Server mode · REST + WS"| SRV["discordo-server<br/>Axum 0.8 · SQLite · Argon2id"]
+  CORE -->|"P2P · ALPN discordo/p2p/1"| P2P["iroh endpoint<br/>QUIC langsung antar-peer"]
+
+  SRV --> DB[("SQLite<br/>users · servers · channels<br/>messages · files")]
+  SRV -->|"/p2p/join"| P2P
+
+  CORE --> E2EE["chacha20poly1305<br/>x25519 key exchange"]
+```
+
+Satu `discordo-core` dipakai semua target: WASM, desktop, Android. UI hanya membaca snapshot state lewat adapter `state/data.rs`, jadi Guest, Server, dan P2P berbagi satu jalur render.
+
+## Quickstart
+
+**1 perintah untuk server mandiri:**
+
+```bash
+cargo run -p discordo-server --features p2p     # http://127.0.0.1:8080
+```
+
+**Aplikasi desktop:**
+
+```bash
+cd crates/discordo-desktop && dx serve --platform desktop
+```
+
+**Web (WASM):**
+
+```bash
+npm install && npm run css
+cd crates/discordo-desktop && dx serve --platform web
+```
+
+Tanpa backend? Buka aplikasi, klik **Guest Demo** di modal koneksi. Semua jalan lokal.
 
 ## Fitur
 

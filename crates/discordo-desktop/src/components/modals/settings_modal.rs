@@ -2,11 +2,12 @@ use dioxus::prelude::*;
 
 use crate::components::{Avatar, Icon, Modal};
 use crate::state::app_state::*;
+use crate::state::data;
 use crate::state::mock_data;
 
 #[component]
 pub fn SettingsModal() -> Element {
-    let me = mock_data::demo_user();
+    let me = data::me();
     let mut display = use_signal(|| me.display_name.clone());
     let mut status = use_signal(|| me.custom_status.clone().unwrap_or_default());
     let current = THEME();

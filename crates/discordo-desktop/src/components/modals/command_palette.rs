@@ -2,6 +2,8 @@ use dioxus::prelude::*;
 
 use crate::components::{Icon, Modal};
 use crate::state::app_state::*;
+use crate::state::conn;
+use crate::state::data;
 use crate::state::mock_data;
 
 #[derive(Clone, PartialEq)]
@@ -12,6 +14,8 @@ enum Action {
     CreateServer,
     Voice,
     Guest,
+    Connection,
+    Auth,
 }
 
 #[component]
@@ -19,11 +23,11 @@ pub fn CommandPalette() -> Element {
     let mut query = use_signal(String::new);
     let q = query();
 
-    let servers = mock_data::servers();
+    let servers = data::servers();
     let mut items: Vec<(String, String, String, Action)> = Vec::new(); // (label, hint, icon, action)
 
     for (si, s) in servers.iter().enumerate() {
-        for ch in mock_data::channels(&s.id) {
+        for ch in data::channels(&s.id) {
             items.push((
                 ch.name.clone(),
                 s.name.clone(),
@@ -44,6 +48,8 @@ pub fn CommandPalette() -> Element {
     items.push(("Buat / Gabung Server".into(), "Invite code".into(), "plus".into(), Action::CreateServer));
     items.push(("Masuk ke General Voice".into(), "Voice stage".into(), "volume".into(), Action::Voice));
     items.push(("Mode Guest Demo".into(), "Tanpa backend".into(), "sparkles".into(), Action::Guest));
+    items.push(("Koneksi & Mode".into(), conn::MODE().label().into(), "zap".into(), Action::Connection));
+    items.push(("Login / Daftar".into(), conn::SERVER_URL(), "lock".into(), Action::Auth));
 
     let mut results: Vec<_> = items
         .into_iter()
@@ -105,9 +111,11 @@ pub fn CommandPalette() -> Element {
                                         toast("Masuk General Voice");
                                     }
                                     Action::Guest => {
-                                        set_sig(&GUEST_MODE,  true);
+                                        conn::apply(conn::Mode::Guest);
                                         toast("Guest Demo Mode aktif");
                                     }
+                                    Action::Connection => set_sig(&conn::CONN_OPEN, true),
+                                    Action::Auth => set_sig(&AUTH_OPEN, true),
                                 }
                                 set_sig(&PALETTE_OPEN,  false);
                             }

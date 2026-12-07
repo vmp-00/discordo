@@ -6,7 +6,7 @@
 //!   setelah [`BOT_REPLY_AFTER_MS`]. Waktu di-inject supaya bisa diuji tanpa
 //!   `sleep`.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use crate::error::{DiscordoError, Result};
@@ -25,6 +25,8 @@ pub enum Event {
     OnTyping(bool),
     OnPresenceUpdate { user_id: String, presence: Presence },
     OnChannelSwitched(String),
+    /// Workspace dikosongkan (pindah Guest Demo -> server/P2P).
+    OnWorkspaceReset,
 }
 
 /// Implementasi di lapisan UI / FFI untuk menerima event reaktif.
@@ -38,6 +40,8 @@ pub struct DiscordoClient {
     state: Arc<RwLock<AppState>>,
     observers: Mutex<Vec<(SubscriptionId, Arc<dyn StateObserver>)>>,
     next_id: AtomicU64,
+    /// Guest Demo Mode: bot membalas & pesan optimistis. Mati saat mode server/P2P.
+    demo: AtomicBool,
     #[cfg(feature = "cache")]
     cache: Option<Arc<crate::cache::Cache>>,
     voice: Mutex<Option<Arc<dyn crate::voice::VoiceTransport>>>,
@@ -49,6 +53,7 @@ impl DiscordoClient {
             state: Arc::new(RwLock::new(AppState::new_guest())),
             observers: Mutex::new(Vec::new()),
             next_id: AtomicU64::new(1),
+            demo: AtomicBool::new(true),
             #[cfg(feature = "cache")]
             cache: None,
             voice: Mutex::new(Some(Arc::new(crate::voice::SimulatedTransport::default()))),
@@ -167,9 +172,31 @@ impl DiscordoClient {
         {
             let mut st = self.write()?;
             st.switch_channel(channel_id)?;
+            if self.demo.load(Ordering::Relaxed) {
+                st.messages
+                    .entry(channel_id.to_string())
+                    .or_insert_with(|| crate::mock_data::messages(channel_id));
+            }
             events.push(Event::OnChannelSwitched(channel_id.to_string()));
         }
         self.emit(&events);
+        Ok(())
+    }
+
+    /// Kosongkan workspace (dipakai saat masuk mode server / P2P).
+    pub fn reset_workspace(&self) -> Result<()> {
+        self.write()?.reset_workspace();
+        self.emit(&[Event::OnWorkspaceReset]);
+        Ok(())
+    }
+
+    /// Kembali ke Guest Demo: seed ulang 3 server contoh.
+    pub fn restore_guest(&self) -> Result<()> {
+        {
+            let mut st = self.write()?;
+            *st = AppState::new_guest();
+        }
+        self.emit(&[Event::OnWorkspaceReset]);
         Ok(())
     }
 
@@ -178,14 +205,28 @@ impl DiscordoClient {
         self.send_message_at(channel_id, content, now_ms())
     }
 
+    /// Kirim pesan dengan lampiran (URL file dari server) + jam sekarang.
+    pub fn send_attachment(&self, channel_id: &str, content: &str, url: &str) -> Result<String> {
+        self.send_full(channel_id, content, Some(url), now_ms())
+    }
+
     /// Kirim pesan dengan waktu eksplisit (dipakai test).
-    ///
-    /// Langsung masuk state sebagai `Sending` (Optimistic UI), dijadwalkan
-    /// `Sent` pada `now + SENT_AFTER_MS` dan balasan bot pada
-    /// `now + BOT_REPLY_AFTER_MS`.
     pub fn send_message_at(&self, channel_id: &str, content: &str, now: u64) -> Result<String> {
+        self.send_full(channel_id, content, None, now)
+    }
+
+    /// Guest Demo Mode: `Sending` lalu `Sent` pada `now + SENT_AFTER_MS` + balasan bot.
+    /// Mode server/P2P: langsung `Sent`, tanpa bot (pesan datang dari jaringan).
+    pub fn send_full(
+        &self,
+        channel_id: &str,
+        content: &str,
+        attachment: Option<&str>,
+        now: u64,
+    ) -> Result<String> {
+        let demo = self.demo.load(Ordering::Relaxed);
         let body = content.trim();
-        if body.is_empty() {
+        if body.is_empty() && attachment.is_none() {
             return Err(DiscordoError::InvalidInput("pesan kosong".into()));
         }
 
@@ -195,24 +236,83 @@ impl DiscordoClient {
                 return Err(DiscordoError::NotFound(format!("channel {channel_id}")));
             }
             let mut msg = Message::new(channel_id, &st.me, body);
-            msg.status = MessageStatus::Sending;
+            msg.attachment = attachment.map(str::to_string);
+            msg.status = if demo { MessageStatus::Sending } else { MessageStatus::Sent };
             st.messages
                 .entry(channel_id.to_string())
-                .or_insert_with(|| Vec::new())
+                .or_insert_with(Vec::new)
                 .push(msg.clone());
-            st.outbox.insert(msg.id.clone(), now + SENT_AFTER_MS);
-            st.bot_due.insert(msg.id.clone(), now + BOT_REPLY_AFTER_MS);
-            st.typing = true;
+            if demo {
+                st.outbox.insert(msg.id.clone(), now + SENT_AFTER_MS);
+                st.bot_due.insert(msg.id.clone(), now + BOT_REPLY_AFTER_MS);
+                st.typing = true;
+            }
             msg
         };
 
-        let events = vec![
-            Event::OnNewMessage(message.clone()),
-            Event::OnTyping(true),
-        ];
+        let mut events = vec![Event::OnNewMessage(message.clone())];
+        if demo {
+            events.push(Event::OnTyping(true));
+        }
         self.emit(&events);
         self.persist(&message);
         Ok(message.id)
+    }
+
+    /// Hidup/matikan simulasi bot.
+    pub fn set_demo(&self, on: bool) {
+        self.demo.store(on, Ordering::Relaxed);
+    }
+
+    pub fn is_demo(&self) -> bool {
+        self.demo.load(Ordering::Relaxed)
+    }
+
+    /// Buat server lokal (mode offline / sebelum sinkron ke server).
+    pub fn add_server(&self, name: &str) -> Result<Server> {
+        let server = { self.write()?.add_server(name)? };
+        self.emit(&[Event::OnWorkspaceReset]);
+        Ok(server)
+    }
+
+    pub fn add_channel(&self, server_id: &str, name: &str, kind: ChannelKind) -> Result<Channel> {
+        let channel = { self.write()?.add_channel(server_id, name, kind)? };
+        self.emit(&[Event::OnWorkspaceReset]);
+        Ok(channel)
+    }
+
+    /// Server/channel dari backend (id asli), dedupe by id.
+    pub fn import_server(&self, id: &str, name: &str) -> Result<Server> {
+        let server = { self.write()?.import_server(id, name) };
+        self.emit(&[Event::OnWorkspaceReset]);
+        Ok(server)
+    }
+
+    pub fn import_channel(&self, id: &str, server_id: &str, name: &str) -> Result<Channel> {
+        let channel = { self.write()?.import_channel(id, server_id, name) };
+        self.emit(&[Event::OnWorkspaceReset]);
+        Ok(channel)
+    }
+
+    /// Ganti identitas lokal (username hasil login).
+    pub fn set_me(&self, name: &str) -> Result<()> {
+        let mut st = self.write()?;
+        st.me.display_name = name.to_string();
+        st.me.username = name.to_lowercase();
+        Ok(())
+    }
+
+    /// Masukkan pesan dari server/P2P; `true` kalau benar-benar baru.
+    pub fn import_message(&self, message: Message) -> Result<bool> {
+        let added = {
+            let mut st = self.write()?;
+            st.import_message(message.clone())
+        };
+        if added {
+            self.emit(&[Event::OnNewMessage(message.clone())]);
+            self.persist(&message);
+        }
+        Ok(added)
     }
 
     /// Majukan waktu: tandai pesan terkirim, balas dengan bot demo.

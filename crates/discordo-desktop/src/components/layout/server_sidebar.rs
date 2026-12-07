@@ -2,10 +2,11 @@ use dioxus::prelude::*;
 
 use crate::components::Icon;
 use crate::state::app_state::*;
+use crate::state::data;
 
 #[component]
 pub fn ServerSidebar() -> Element {
-    let servers = crate::state::mock_data::servers();
+    let servers = crate::state::data::servers();
     let active = ACTIVE_SERVER();
 
     rsx! {
@@ -75,8 +76,8 @@ fn ServerButton(index: usize, name: String, accent: String, active: bool) -> Ele
                 onmouseleave: move |_| hover.set(false),
                 onclick: move |_| {
                     set_sig(&ACTIVE_SERVER,  index);
-                    let chans = crate::state::mock_data::channels(
-                        &crate::state::mock_data::servers()[index].id
+                    let chans = crate::state::data::channels(
+                        &crate::state::data::servers()[index].id
                     );
                     if let Some(first) = chans.iter().find(|c| c.kind != crate::models::ChannelKind::Voice) {
                         set_sig(&ACTIVE_CHANNEL,  first.id.clone());

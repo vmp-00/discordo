@@ -43,6 +43,12 @@ impl StateObserver for UiObserver {
     }
 }
 
+/// Snapshot state core (clone) untuk komponen yang butuh daftar server/channel/pesan.
+pub fn snapshot() -> discordo_core::state::AppState {
+    let _ = REV();
+    client().snapshot()
+}
+
 /// Jam milidetik untuk `DiscordoClient::tick`.
 #[cfg(any(feature = "desktop", feature = "mobile"))]
 pub fn now_ms() -> u64 {

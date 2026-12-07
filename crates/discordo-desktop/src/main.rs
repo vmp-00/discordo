@@ -9,7 +9,8 @@ use dioxus::prelude::*;
 use components::layout::app_shell::AppShell;
 use components::modals::auth_modal::AuthModal;
 use components::modals::command_palette::CommandPalette;
-use components::modals::create_server_modal::CreateServerModal;
+use components::modals::connection_modal::ConnectionModal;
+use components::modals::create_server_modal::{CreateChannelModal, CreateServerModal};
 use components::modals::settings_modal::SettingsModal;
 use state::app_state::*;
 
@@ -40,6 +41,7 @@ fn main() {
 #[component]
 fn App() -> Element {
     use_hook(state::bridge::init);
+    use_hook(state::conn::restore);
     let theme = THEME();
     let toast = TOAST();
 
@@ -57,7 +59,9 @@ fn App() -> Element {
             set_sig(&PALETTE_OPEN,  false);
             set_sig(&SETTINGS_OPEN,  false);
             set_sig(&CREATE_SERVER_OPEN,  false);
+            set_sig(&CREATE_CHANNEL_OPEN, false);
             set_sig(&AUTH_OPEN,  false);
+            set_sig(&state::conn::CONN_OPEN, false);
             set_sig(&DRAWER_LEFT,  false);
             set_sig(&DRAWER_RIGHT,  false);
         }
@@ -82,7 +86,9 @@ fn App() -> Element {
             if PALETTE_OPEN() { CommandPalette {} }
             if SETTINGS_OPEN() { SettingsModal {} }
             if CREATE_SERVER_OPEN() { CreateServerModal {} }
+            if CREATE_CHANNEL_OPEN() { CreateChannelModal {} }
             if AUTH_OPEN() { AuthModal {} }
+            if state::conn::CONN_OPEN() { ConnectionModal {} }
 
             if let Some(msg) = toast {
                 div {

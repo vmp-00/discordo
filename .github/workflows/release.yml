@@ -24,12 +24,47 @@ jobs:
       - name: Build desktop bundle
         working-directory: crates/discordo-desktop
         run: dx bundle --platform desktop --release
+      - name: Rename portable exe
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp $(find target/dx/discordo/bundle/windows -name discordo.exe | head -1) dist/discordo-desktop-windows-x64.exe
+          cp target/dx/discordo/bundle/windows/nsis/*.exe dist/ 2>/dev/null || true
+          cp target/dx/discordo/bundle/windows/msi/*.msi dist/ 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         with:
           name: discordo-windows
-          path: |
-            target/dx/discordo/bundle/windows/**/*.exe
-            target/dx/discordo/bundle/windows/**/*.msi
+          path: dist/*
+
+  build-server:
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            asset: discordo-server-windows-x64.exe
+          - os: ubuntu-latest
+            asset: discordo-server-linux-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build server
+        run: cargo build --release -p discordo-server --features p2p
+      - name: Package (unix)
+        if: runner.os != 'Windows'
+        run: |
+          mkdir -p dist
+          cp target/release/discordo-server dist/${{ matrix.asset }}
+      - name: Package (windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp target/release/discordo-server.exe dist/${{ matrix.asset }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-${{ matrix.os }}
+          path: dist/*
 
   build-android:
     runs-on: ubuntu-latest
@@ -79,7 +114,7 @@ jobs:
         with: { path: target/dx/discordo/release/web/public }
 
   release:
-    needs: [build-windows, build-android, build-web]
+    needs: [build-windows, build-server, build-android, build-web]
     runs-on: ubuntu-latest
     permissions:
       contents: write

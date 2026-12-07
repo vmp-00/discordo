@@ -7,15 +7,17 @@ use crate::components::Icon;
 use crate::models::{ChannelKind, Message};
 use crate::state::app_state::*;
 use crate::state::bridge;
+use crate::state::conn;
+use crate::state::data;
 use crate::state::mock_data;
 
 #[component]
 pub fn ChatArea() -> Element {
     let channel_id = ACTIVE_CHANNEL();
     let server_idx = ACTIVE_SERVER();
-    let servers = mock_data::servers();
+    let servers = data::servers();
     let server_id = servers.get(server_idx).map(|s| s.id.clone()).unwrap_or_default();
-    let channels = mock_data::channels(&server_id);
+    let channels = data::channels(&server_id);
     let channel = channels.iter().find(|c| c.id == channel_id).cloned();
     let accent = servers
         .get(server_idx)
@@ -44,11 +46,22 @@ pub fn ChatArea() -> Element {
         );
     });
 
-    // Ticker core: konfirmasi `Sending` -> `Sent` dan balasan bot 1.5 s.
+    // Ticker core + polling server: konfirmasi `Sending` -> `Sent`, bot demo,
+    // dan tarik pesan baru tiap ~3 s saat mode Server/P2P.
     use_future(move || async move {
+        let mut ticks: u32 = 0;
         loop {
             sleep_ms(200).await;
             let _ = bridge::client().tick(bridge::now_ms());
+            ticks = ticks.wrapping_add(1);
+            if ticks % 15 == 0
+                && matches!(conn::MODE(), conn::Mode::Server | conn::Mode::P2p)
+            {
+                let ch = ACTIVE_CHANNEL();
+                if conn::pull(&ch).await.is_err() {
+                    set_sig(&conn::ONLINE, Some(false));
+                }
+            }
         }
     });
 
@@ -59,11 +72,13 @@ pub fn ChatArea() -> Element {
     let topic = channel.as_ref().and_then(|c| c.topic.clone()).unwrap_or_default();
     let kind = channel.as_ref().map(|c| c.kind.clone()).unwrap_or(ChannelKind::Text);
 
-    let onsend = EventHandler::new(move |text: String| {
+    let onsend = EventHandler::new(move |(text, attachment): (String, Option<String>)| {
         let ch = ACTIVE_CHANNEL();
-        if let Err(e) = bridge::client().send_message(&ch, &text) {
-            toast(e.to_string());
-        }
+        spawn(async move {
+            if let Err(e) = conn::send(&ch, &text, attachment).await {
+                toast(e);
+            }
+        });
         scroll_feed();
     });
 
@@ -111,6 +126,25 @@ pub fn ChatArea() -> Element {
                     if !topic.is_empty() {
                         div { class: "text-[11px] truncate hidden sm:block", style: "color: var(--muted);", "{topic}" }
                     }
+                }
+                button {
+                    class: "flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[12px] transition-colors",
+                    style: "background: rgba(34,197,94,.10); border: 1px solid rgba(34,197,94,.28); color: #4ADE80;",
+                    title: "End-to-End Encrypted · klik untuk salin public key",
+                    aria_label: "End-to-End Encrypted",
+                    onclick: move |_| {
+                        let key = conn::public_key_hex();
+                        spawn(async move {
+                            let js = format!(
+                                "navigator.clipboard.writeText({})",
+                                serde_json::to_string(&key).unwrap_or_default()
+                            );
+                            let _ = document::eval(&js).await;
+                            toast(format!("Public key disalin · {}…", &key[..16.min(key.len())]));
+                        });
+                    },
+                    Icon { name: "lock".to_string(), size: 13 }
+                    "E2EE"
                 }
                 button {
                     class: "hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[12px] transition-colors",
@@ -180,7 +214,7 @@ pub fn ChatArea() -> Element {
                                                 style: "background: rgba(255,255,255,.05); color: var(--fg); border: 1px solid rgba(255,255,255,.08);",
                                                 onclick: {
                                                     let text = text.to_string();
-                                                    move |_| starter.call(text.clone())
+                                                    move |_| starter.call((text.clone(), None))
                                                 },
                                                 "{label}"
                                             }

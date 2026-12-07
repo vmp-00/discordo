@@ -4,25 +4,26 @@ use crate::components::{Avatar, Icon};
 use crate::models::ChannelKind;
 use crate::state::app_state::*;
 use crate::state::bridge;
+use crate::state::data;
 use crate::state::mock_data;
 
 #[component]
 pub fn ChannelSidebar() -> Element {
     let server_idx = ACTIVE_SERVER();
-    let servers = mock_data::servers();
+    let servers = data::servers();
     let server = servers.get(server_idx).cloned();
     let active_channel = ACTIVE_CHANNEL();
     let mut collapsed = use_signal(Vec::<String>::new);
-    let me = mock_data::demo_user();
-    let members = mock_data::members(&server.clone().map(|s| s.id).unwrap_or_default());
+    let me = data::me();
+    let members = data::members(&server.clone().map(|s| s.id).unwrap_or_default());
     let online = members.iter().filter(|m| m.status != crate::models::Presence::Offline).count();
 
     let Some(server) = server else {
         return rsx! { div { "Server tidak ditemukan" } };
     };
 
-    let cats = mock_data::categories(&server.id);
-    let chans = mock_data::channels(&server.id);
+    let cats = data::categories(&server.id);
+    let chans = data::channels(&server.id);
 
     rsx! {
         div {
@@ -47,7 +48,7 @@ pub fn ChannelSidebar() -> Element {
                     {
                         let cat_id = cat.id.clone();
                         let is_collapsed = collapsed.read().contains(&cat_id);
-                        let in_cat: Vec<_> = chans.iter().filter(|c| c.category_id.as_deref() == Some(cat.id.as_str())).cloned().collect();
+                        let in_cat: Vec<_> = chans.iter().filter(|c| c.category_id.clone().unwrap_or_default() == cat.id).cloned().collect();
                         rsx! {
                             div { key: "{cat.id}",
                                 button {
@@ -79,6 +80,17 @@ pub fn ChannelSidebar() -> Element {
                             }
                         }
                     }
+                }
+            }
+
+            // tambah channel
+            div { class: "px-2 pb-1",
+                button {
+                    class: "w-full px-2 py-1.5 rounded-lg flex items-center gap-2 text-[12px] transition-colors hover:bg-white/[0.05]",
+                    style: "color: var(--muted);",
+                    onclick: move |_| set_sig(&CREATE_CHANNEL_OPEN,  true),
+                    Icon { name: "plus".to_string(), size: 14 }
+                    "Tambah channel"
                 }
             }
 

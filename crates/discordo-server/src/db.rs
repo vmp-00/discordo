@@ -1,4 +1,5 @@
-//! Penyimpanan pesan (SQLite). Satu `Connection` dibungkus `Mutex` agar `Send + Sync`.
+//! Penyimpanan (SQLite): pesan, user/sesi, server/channel, file lampiran.
+//! Satu `Connection` dibungkus `Mutex` agar `Send + Sync`.
 
 use discordo_protocol::{Author, WireMessage};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -9,6 +10,27 @@ use std::sync::Mutex;
 pub enum DbError {
     #[error("sqlite: {0}")]
     Sqlite(#[from] rusqlite::Error),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UserRow {
+    pub id: String,
+    pub name: String,
+    pub pass_hash: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServerRow {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChannelRow {
+    pub id: String,
+    pub server_id: String,
+    pub name: String,
+    pub kind: String,
 }
 
 pub struct Db {
@@ -35,7 +57,32 @@ impl Db {
                  content     TEXT NOT NULL,
                  sent_at     INTEGER NOT NULL
              );
-             CREATE INDEX IF NOT EXISTS idx_messages_channel ON messages(channel_id, seq);",
+             CREATE INDEX IF NOT EXISTS idx_messages_channel ON messages(channel_id, seq);
+             CREATE TABLE IF NOT EXISTS users (
+                 id        TEXT PRIMARY KEY,
+                 name      TEXT NOT NULL UNIQUE,
+                 pass_hash TEXT NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS sessions (
+                 token   TEXT PRIMARY KEY,
+                 user_id TEXT NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS servers (
+                 id    TEXT PRIMARY KEY,
+                 name  TEXT NOT NULL,
+                 owner TEXT NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS channels (
+                 id        TEXT PRIMARY KEY,
+                 server_id TEXT NOT NULL,
+                 name      TEXT NOT NULL,
+                 kind      TEXT NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS files (
+                 name TEXT PRIMARY KEY,
+                 mime TEXT NOT NULL,
+                 body BLOB NOT NULL
+             );",
         )?;
         Ok(Self { conn: Mutex::new(conn) })
     }
@@ -92,6 +139,128 @@ impl Db {
         let seq: Option<i64> = conn.query_row("SELECT MAX(seq) FROM messages", [], |r| r.get(0)).optional()?;
         Ok(seq.unwrap_or(0))
     }
+
+    // ---------------------------------------------------------------- users
+    pub fn create_user(&self, name: &str, pass_hash: &str) -> Result<UserRow, DbError> {
+        let id = uuid::Uuid::new_v4().to_string();
+        let conn = self.conn.lock().expect("db lock");
+        conn.execute(
+            "INSERT INTO users (id, name, pass_hash) VALUES (?1, ?2, ?3)",
+            params![id, name, pass_hash],
+        )?;
+        Ok(UserRow { id, name: name.to_string(), pass_hash: pass_hash.to_string() })
+    }
+
+    pub fn user_by_name(&self, name: &str) -> Result<Option<UserRow>, DbError> {
+        let conn = self.conn.lock().expect("db lock");
+        Ok(conn
+            .query_row("SELECT id, name, pass_hash FROM users WHERE name = ?1", params![name], |r| {
+                Ok(UserRow { id: r.get(0)?, name: r.get(1)?, pass_hash: r.get(2)? })
+            })
+            .optional()?)
+    }
+
+    pub fn create_session(&self, token: &str, user_id: &str) -> Result<(), DbError> {
+        let conn = self.conn.lock().expect("db lock");
+        conn.execute(
+            "INSERT INTO sessions (token, user_id) VALUES (?1, ?2)",
+            params![token, user_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn user_by_token(&self, token: &str) -> Result<Option<UserRow>, DbError> {
+        let conn = self.conn.lock().expect("db lock");
+        Ok(conn
+            .query_row(
+                "SELECT u.id, u.name, u.pass_hash FROM sessions s
+                 JOIN users u ON u.id = s.user_id WHERE s.token = ?1",
+                params![token],
+                |r| Ok(UserRow { id: r.get(0)?, name: r.get(1)?, pass_hash: r.get(2)? }),
+            )
+            .optional()?)
+    }
+
+    // -------------------------------------------------------------- servers
+    pub fn create_server(&self, owner: &str, name: &str) -> Result<ServerRow, DbError> {
+        let id = format!("s-{}", uuid::Uuid::new_v4().simple());
+        {
+            let conn = self.conn.lock().expect("db lock");
+            conn.execute(
+                "INSERT INTO servers (id, name, owner) VALUES (?1, ?2, ?3)",
+                params![id, name, owner],
+            )?;
+            conn.execute(
+                "INSERT INTO channels (id, server_id, name, kind) VALUES (?1, ?2, 'general', 'text')",
+                params![format!("{id}-general"), id],
+            )?;
+        }
+        Ok(ServerRow { id, name: name.to_string() })
+    }
+
+    /// Server milik `owner` + channel-nya.
+    pub fn servers_for(&self, owner: &str) -> Result<Vec<(ServerRow, Vec<ChannelRow>)>, DbError> {
+        let conn = self.conn.lock().expect("db lock");
+        let mut servers = Vec::new();
+        {
+            let mut stmt = conn.prepare("SELECT id, name FROM servers WHERE owner = ?1 ORDER BY rowid")?;
+            let rows = stmt.query_map(params![owner], |r| {
+                Ok(ServerRow { id: r.get(0)?, name: r.get(1)? })
+            })?;
+            for row in rows {
+                servers.push(row?);
+            }
+        }
+        let mut out = Vec::new();
+        for server in servers {
+            let mut stmt = conn.prepare(
+                "SELECT id, server_id, name, kind FROM channels WHERE server_id = ?1 ORDER BY rowid",
+            )?;
+            let rows = stmt.query_map(params![server.id], |r| {
+                Ok(ChannelRow {
+                    id: r.get(0)?,
+                    server_id: r.get(1)?,
+                    name: r.get(2)?,
+                    kind: r.get(3)?,
+                })
+            })?;
+            let mut channels = Vec::new();
+            for row in rows {
+                channels.push(row?);
+            }
+            out.push((server, channels));
+        }
+        Ok(out)
+    }
+
+    pub fn create_channel(&self, server_id: &str, name: &str, kind: &str) -> Result<ChannelRow, DbError> {
+        let id = format!("c-{}", uuid::Uuid::new_v4().simple());
+        let conn = self.conn.lock().expect("db lock");
+        conn.execute(
+            "INSERT INTO channels (id, server_id, name, kind) VALUES (?1, ?2, ?3, ?4)",
+            params![id, server_id, name, kind],
+        )?;
+        Ok(ChannelRow { id, server_id: server_id.to_string(), name: name.to_string(), kind: kind.to_string() })
+    }
+
+    // ---------------------------------------------------------------- files
+    pub fn save_file(&self, name: &str, mime: &str, body: &[u8]) -> Result<(), DbError> {
+        let conn = self.conn.lock().expect("db lock");
+        conn.execute(
+            "INSERT INTO files (name, mime, body) VALUES (?1, ?2, ?3)",
+            params![name, mime, body],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_file(&self, name: &str) -> Result<Option<(String, Vec<u8>)>, DbError> {
+        let conn = self.conn.lock().expect("db lock");
+        Ok(conn
+            .query_row("SELECT mime, body FROM files WHERE name = ?1", params![name], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
+            })
+            .optional()?)
+    }
 }
 
 #[cfg(test)]
@@ -113,5 +282,31 @@ mod tests {
         let tail = db.list("c-1", first.seq).unwrap();
         assert_eq!(tail, vec![second]);
         assert_eq!(db.last_seq().unwrap(), 3);
+    }
+
+    #[test]
+    fn servers_channels_and_session_roundtrip() {
+        let db = Db::open_memory().unwrap();
+        let user = db.create_user("wildan", "hash").unwrap();
+        db.create_session("tok", &user.id).unwrap();
+        assert_eq!(db.user_by_token("tok").unwrap().unwrap().name, "wildan");
+
+        let server = db.create_server(&user.id, "Rust Sidoarjo").unwrap();
+        let channel = db.create_channel(&server.id, "off-topic", "text").unwrap();
+        let list = db.servers_for(&user.id).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].0.name, "Rust Sidoarjo");
+        // general (dibuat otomatis) + off-topic
+        assert_eq!(list[0].1.len(), 2);
+        assert!(list[0].1.iter().any(|c| c.id == channel.id));
+    }
+
+    #[test]
+    fn files_roundtrip() {
+        let db = Db::open_memory().unwrap();
+        db.save_file("a.png", "image/png", b"png").unwrap();
+        let (mime, body) = db.get_file("a.png").unwrap().unwrap();
+        assert_eq!(mime, "image/png");
+        assert_eq!(body, b"png");
     }
 }

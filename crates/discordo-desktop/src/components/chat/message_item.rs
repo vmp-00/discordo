@@ -84,10 +84,32 @@ pub fn MessageItem(message: Message, onreact: EventHandler<(String, String)>) ->
                 }
 
                 if let Some(att) = message.attachment.clone() {
-                    div { class: "mt-2 px-3 py-2 rounded-lg flex items-center gap-2 text-[12px]",
-                        style: "background: var(--card); border: 1px solid rgba(255,255,255,.07);",
-                        Icon { name: "paperclip".to_string(), size: 14 }
-                        span { class: "truncate", "{att}" }
+                    {
+                        let is_img = ["png", "jpg", "jpeg", "gif", "webp", "svg"]
+                            .iter()
+                            .any(|e| att.to_lowercase().ends_with(e));
+                        rsx! {
+                            if is_img {
+                                a {
+                                    href: "{att}", target: "_blank", rel: "noopener",
+                                    img {
+                                        class: "mt-2 rounded-xl max-h-64 max-w-[320px] object-cover",
+                                        style: "border: 1px solid rgba(255,255,255,.08);",
+                                        src: "{att}",
+                                        alt: "lampiran",
+                                    }
+                                }
+                            } else {
+                                a {
+                                    class: "mt-2 px-3 py-2 rounded-lg flex items-center gap-2 text-[12px] max-w-[320px] hover:border-indigo-400/40",
+                                    style: "background: var(--card); border: 1px solid rgba(255,255,255,.07); color: var(--fg);",
+                                    href: "{att}", target: "_blank", rel: "noopener",
+                                    Icon { name: "paperclip".to_string(), size: 14 }
+                                    span { class: "truncate", {att.rsplit('/').next().unwrap_or("file").to_string()} }
+                                    Icon { name: "download".to_string(), size: 12 }
+                                }
+                            }
+                        }
                     }
                 }
 

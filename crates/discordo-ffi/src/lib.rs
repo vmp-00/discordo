@@ -197,6 +197,7 @@ pub fn event_json(event: &Event) -> String {
             "type": "OnChannelSwitched",
             "channelId": id,
         }),
+        Event::OnWorkspaceReset => serde_json::json!({ "type": "OnWorkspaceReset" }),
     };
     value.to_string()
 }

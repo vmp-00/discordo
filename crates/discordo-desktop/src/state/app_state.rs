@@ -45,6 +45,7 @@ pub static PALETTE_OPEN: GlobalSignal<bool> = Signal::global(|| false);
 pub static SETTINGS_OPEN: GlobalSignal<bool> = Signal::global(|| false);
 pub static AUTH_OPEN: GlobalSignal<bool> = Signal::global(|| false);
 pub static CREATE_SERVER_OPEN: GlobalSignal<bool> = Signal::global(|| false);
+pub static CREATE_CHANNEL_OPEN: GlobalSignal<bool> = Signal::global(|| false);
 pub static THREAD_OPEN: GlobalSignal<Option<String>> = Signal::global(|| None);
 
 pub static DRAWER_LEFT: GlobalSignal<bool> = Signal::global(|| false);

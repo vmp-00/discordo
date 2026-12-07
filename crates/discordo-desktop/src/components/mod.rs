@@ -20,6 +20,7 @@ pub mod layout {
 pub mod modals {
     pub mod auth_modal;
     pub mod command_palette;
+    pub mod connection_modal;
     pub mod create_server_modal;
     pub mod settings_modal;
 }
